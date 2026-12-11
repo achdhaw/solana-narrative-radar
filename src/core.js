@@ -635,7 +635,7 @@ export function historicalRotationValidation(snapshots, topN = 10) {
   }
   const spanHours = Math.round(((series.at(-1).at - series[0].at) / 3600000) * 100) / 100;
   const spearmans = pairs.map((p) => p.spearman).filter(Number.isFinite);
-  const sufficient = series.length >= 3 && spanHours >= 1;
+  const sufficient = series.length >= 3 && spanHours >= 1 && evidenceLagged.length >= 8;
   return {
     snapshots: series.length,
     spanHours,
@@ -659,4 +659,41 @@ export function historicalValidationLine(validation) {
   }
   const lag = validation.lagged.evidenceVsNextScoreDelta;
   return `Historical validation, limited descriptive only: ${validation.snapshots} snapshots over ${validation.spanHours}h, mean rank Spearman ${validation.meanSpearman ?? "n/a"}, mean top ${validation.topN} overlap ${validation.meanTopOverlap}/${validation.topN}, evidence strength versus next score change correlation ${lag ?? "n/a"} over ${validation.lagged.observations} category observations. Association in this short browser local sample is not causal proof and not a forecast.`;
+}
+
+// Daily return guard calibration. Input is an ordered list of daily close
+// prices from a recorded dataset. Output is descriptive only: how often a
+// daily move would have hit the plus or minus 15 percent scoring cap or the
+// 20 percent composition anomaly threshold, plus median, spread, positive
+// share, and lag 1 autocorrelation. It does not validate narrative scores,
+// because category history is not in the price series, and it is not a
+// forecast. Non finite and non positive prices are dropped, and fewer than
+// 30 returns returns null instead of a noisy calibration.
+export function dailyReturnGuardStats(prices) {
+  const clean = (Array.isArray(prices) ? prices : []).map(Number).filter((v) => Number.isFinite(v) && v > 0);
+  if (clean.length < 31) return null;
+  const returns = [];
+  for (let i = 1; i < clean.length; i++) returns.push((clean[i] / clean[i - 1] - 1) * 100);
+  const sorted = [...returns].sort((a, b) => a - b);
+  const median = sorted.length % 2 ? sorted[(sorted.length - 1) / 2] : (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2;
+  const mean = returns.reduce((a, b) => a + b, 0) / returns.length;
+  const variance = returns.reduce((a, b) => a + (b - mean) ** 2, 0) / returns.length;
+  const lagPairs = returns.slice(1).map((v, i) => [returns[i], v]);
+  const round = (v, d = 3) => Math.round(v * 10 ** d) / 10 ** d;
+  const exceed = (t) => returns.filter((v) => Math.abs(v) > t).length;
+  return {
+    closes: clean.length,
+    returns: returns.length,
+    positiveSharePct: round(returns.filter((v) => v > 0).length / returns.length * 100, 1),
+    medianPct: round(median),
+    stdevPct: round(Math.sqrt(variance)),
+    minPct: round(sorted[0], 2),
+    maxPct: round(sorted.at(-1), 2),
+    cap15Exceedances: exceed(15),
+    cap15SharePct: round(exceed(15) / returns.length * 100, 2),
+    anomaly20Exceedances: exceed(20),
+    anomaly20SharePct: round(exceed(20) / returns.length * 100, 2),
+    lag1Autocorrelation: pearson(lagPairs),
+    verdict: "descriptive guard calibration only, not score validation and not a forecast"
+  };
 }

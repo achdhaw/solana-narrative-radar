@@ -27,3 +27,15 @@ ul{padding-left:20px;color:var(--muted);line-height:1.7}footer{color:var(--muted
 .keybar summary{cursor:pointer;font-weight:700;color:#16305c}
 .keybar-body{display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin-top:12px}
 @media(max-width:1240px){.keybar{margin-left:28px;margin-right:28px}}
+
+/* Accessibility and mobile contract, 2026-12-11 evening batch. */
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.skip{position:absolute;left:16px;top:-60px;z-index:10;background:var(--blue);color:#03111f;font-weight:800;padding:12px 18px;border-radius:999px}
+.skip:focus{top:12px}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+button,input,select,summary{min-height:44px}
+.ctl{display:grid;gap:6px;font-size:13px;font-weight:700;color:var(--muted)}
+.tablewrap:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.keybar input{min-width:min(260px,100%)}
+@media(max-width:560px){header,main,footer{padding:16px}h1{font-size:38px}.sub{font-size:16px}header button{width:100%;margin-top:14px}.kpis{grid-template-columns:1fr}.controls{grid-template-columns:1fr}.cardhead{display:block}.row{grid-template-columns:minmax(0,1fr) 56px}.score{font-size:18px}.keybar{margin-left:16px;margin-right:16px}.actions button{flex:1 1 100%}table{min-width:680px}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important;animation:none!important}}

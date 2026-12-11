@@ -76,7 +76,7 @@ Validation:
 Product and submission:
 36. Static site, no build, no embedded key, visitor Pro key in tab memory
     only; all new features keep that contract.
-37. Screenshots were regenerated from the current build in Public mode on
+37. Screenshots were regenerated from the 2026-12-11 build before the accessibility label batch, screenshots predate that batch in Public mode on
     2026-12-11, data fetched 2026-12-11T08:54:49.053Z, and published with
     the repo (commit f282119, GitHub Pages live verified 2026-12-11).
 38. Final UI demo video is built locally at docs/assets/demo-video-final.mp4,

@@ -10,6 +10,6 @@ Final features: Solana native, Solana matched, and global context tiers, dedupli
 
 ## Final UI video, 2026-12-11
 
-File: docs/assets/demo-video-final.mp4, 112.2 seconds, 1920x1080, H.264 plus AAC narration, burned in captions. Built locally from the final UI screenshots in docs/assets, which show live data fetched 2026-12-11T08:54:49Z. The older demo-video.mp4 predates the final UI and is kept only as history.
+File: docs/assets/demo-video-final.mp4, 112.2 seconds, 1920x1080, H.264 plus AAC narration, burned in captions. Built locally from the 2026-12-11 screenshots before the accessibility label batch in docs/assets, which show live data fetched 2026-12-11T08:54:49Z. The older demo-video.mp4 predates the 2026-12-11 screenshot build and is kept only as history.
 
 Narration order: 1 title and research only framing, 2 overview with source status, method weights, and three leader tiers, 3 narrative rotation subscores and identity or keyword pool matching, 4 deterministic insight, breadth excluding stablecoins, drilldown, and shareable recap, 5 three page Solana pool context with flow quality and risk flags, 6 limits, keyword matching is context not causal proof, history is browser local, sensitivity is not a backtest, not financial advice.

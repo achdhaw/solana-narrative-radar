@@ -167,3 +167,190 @@ test("dust matched pool stays global context, meaningful reserve is Solana match
   assert.equal(rankCategories([category],10,[mkPool(500)],tokens)[0].tier,"Global context");
   assert.equal(rankCategories([category],10,[mkPool(250000)],tokens)[0].tier,"Solana matched");
 });
+
+import { identityMatchFor, matchDetailsFor, mergePoolPages, makeSnapshot, validSnapshot, rotationDelta, validateRanked, rankStability } from "../src/core.js";
+test("identity match uses mint backed coingecko coin id in category top 3",()=>{
+  const pool={attributes:{name:"BONK / SOL",address:"pooladdr",reserve_in_usd:"500000",volume_usd:{h24:"1000"}},relationships:{base_token:{data:{id:"solana_bonk"}}}};
+  const tokens={solana_bonk:{attributes:{name:"Bonk",symbol:"BONK",address:"DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",coingecko_coin_id:"bonk"}}};
+  const category={id:"solana-meme-coins",name:"Solana Meme Coins",top_3_coins_id:["bonk","dogwifcoin","popcat"]};
+  const identity=identityMatchFor(category,pool,tokens);
+  assert.equal(identity.type,"identity");
+  assert.equal(identity.mint,"DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263");
+  assert.equal(matchPoolsToCategory(category,[pool],tokens).length,1);
+  assert.ok(matchReasonsFor(category,pool,tokens)[0].startsWith("identity:coingecko_coin_id=bonk"));
+  assert.equal(matchDetailsFor(category,pool,tokens).matchType,"identity");
+});
+test("identity match requires top 3 membership and never matches SOL base",()=>{
+  const bonkPool={attributes:{name:"BONK / SOL"},relationships:{base_token:{data:{id:"b"}}}};
+  const bonkTokens={b:{attributes:{name:"Bonk",symbol:"BONK",address:"mintbonk",coingecko_coin_id:"bonk"}}};
+  assert.equal(identityMatchFor({id:"chinese-meme",name:"Chinese Meme",top_3_coins_id:["a","b2","c"]},bonkPool,bonkTokens),null);
+  assert.equal(identityMatchFor({id:"meme",name:"Meme"},bonkPool,bonkTokens),null);
+  const solPool={attributes:{name:"SOL / USDC"},relationships:{base_token:{data:{id:"s"}}}};
+  const solTokens={s:{attributes:{name:"Solana",symbol:"SOL",address:"So11111111111111111111111111111111111111112",coingecko_coin_id:"solana"}}};
+  assert.equal(identityMatchFor({id:"solana-ecosystem",name:"Solana Ecosystem",top_3_coins_id:["solana"]},solPool,solTokens),null);
+  assert.equal(matchPoolsToCategory({id:"solana-ecosystem",name:"Solana Ecosystem",top_3_coins_id:["solana"]},[solPool],solTokens).length,0);
+});
+test("identity match can evidence a meme subcategory, keyword alone cannot",()=>{
+  const pool={attributes:{name:"XYZ / SOL",address:"p1",reserve_in_usd:"400000",volume_usd:{h24:"1000"}},relationships:{base_token:{data:{id:"x"}}}};
+  const tokens={x:{attributes:{name:"Xyz",symbol:"XYZ",address:"mintxyz",coingecko_coin_id:"xyz-coin"}}};
+  const subcategory={id:"desci-meme",name:"Desci Meme",market_cap:5e9,volume_24h:5e8,market_cap_change_24h:2,updated_at:"2026-12-11",top_3_coins_id:["xyz-coin"]};
+  const ranked=rankCategories([subcategory],10,[pool],tokens);
+  assert.equal(ranked[0].identityMatchedPools,1);
+  assert.equal(ranked[0].tier,"Solana matched");
+  const noTop3={...subcategory,top_3_coins_id:["other"]};
+  assert.equal(matchPoolsToCategory(noTop3,[pool],tokens).length,0);
+});
+test("mergePoolPages deduplicates overlapping trending pages",()=>{
+  const mk=(address)=>({id:address,attributes:{address,name:address}});
+  const merged=mergePoolPages([[mk("a"),mk("b"),mk("c")],[mk("c"),mk("d")],null,[]]);
+  assert.deepEqual(merged.pools.map((p)=>p.attributes.address),["a","b","c","d"]);
+  assert.equal(merged.inputCount,5);
+  assert.equal(merged.duplicatesRemoved,1);
+  assert.deepEqual(mergePoolPages(null),{pools:[],inputCount:0,duplicatesRemoved:0});
+});
+test("snapshot delta compares score rank tier and reserve, new entries stay null",()=>{
+  const prevRanked=[
+    {id:"a",score:50,tier:"Global context",market_cap_change_24h:1,matchedReserve:0,evidenceStrength:20},
+    {id:"b",score:60,tier:"Solana native",market_cap_change_24h:2,matchedReserve:100000,evidenceStrength:50}
+  ];
+  const snapshot=makeSnapshot(prevRanked,"2026-12-11T00:00:00Z");
+  const current=[
+    {id:"b",score:66.5,tier:"Solana native",matchedReserve:150000},
+    {id:"a",score:48,tier:"Solana matched",matchedReserve:20000},
+    {id:"c",score:40,tier:"Global context",matchedReserve:0}
+  ];
+  const delta=rotationDelta(current,snapshot,"2026-12-11T01:00:00Z");
+  assert.equal(delta.comparedCount,2);
+  assert.equal(delta.byId.b.scoreDelta,6.5);
+  assert.equal(delta.byId.b.rankDelta,1);
+  assert.equal(delta.byId.b.matchedReserveDelta,50000);
+  assert.equal(delta.byId.a.tierChanged,true);
+  assert.equal(delta.byId.c.isNew,true);
+  assert.equal(delta.byId.c.scoreDelta,null);
+  assert.equal(delta.movers[0].id,"b");
+});
+test("snapshot guards reject fresh, stale, future, and malformed snapshots",()=>{
+  const snapshot=makeSnapshot([{id:"a",score:50,tier:"Global context",matchedReserve:0,evidenceStrength:10}],"2026-12-11T00:00:00Z");
+  const ranked=[{id:"a",score:55,tier:"Global context",matchedReserve:0}];
+  assert.equal(rotationDelta(ranked,snapshot,"2026-12-11T00:02:00Z"),null);
+  assert.equal(rotationDelta(ranked,snapshot,"2026-12-20T00:00:00Z"),null);
+  assert.equal(validSnapshot(snapshot,Date.parse("2026-12-10T00:00:00Z")),false);
+  assert.equal(validSnapshot({version:1,fetchedAt:"2026-12-11T00:00:00Z",items:[{id:"a"}]},Date.parse("2026-12-11T01:00:00Z")),false);
+  assert.equal(makeSnapshot(ranked,"not-a-date"),null);
+});
+test("validateRanked passes a sound ranking and catches a tier floor violation",()=>{
+  const category={id:"meme-token",name:"Meme",market_cap:5e9,volume_24h:5e8,market_cap_change_24h:2,updated_at:"2026-12-11",top_3_coins_id:["bonk"]};
+  const pool={attributes:{name:"BONK / SOL",address:"p",reserve_in_usd:"250000",volume_usd:{h24:"1000"}},relationships:{base_token:{data:{id:"bonk"}}}};
+  const tokens={bonk:{attributes:{name:"Bonk",symbol:"BONK",address:"mintbonk",coingecko_coin_id:"bonk"}}};
+  const ranked=rankCategories([category],10,[pool],tokens);
+  const good=validateRanked(ranked);
+  assert.equal(good.passed,good.total);
+  const bad=validateRanked([{...ranked[0],matchedReserve:500}]);
+  assert.ok(bad.passed<bad.total);
+  assert.equal(bad.checks.find((c)=>c.name==="Solana matched reserve floor").pass,false);
+});
+test("rankStability reports top overlap and spearman under weight variants",()=>{
+  const cats=Array.from({length:12},(_,i)=>({id:`solana-cat-${i}`,name:`Solana Cat ${i}`,market_cap:1e9*(i+1),volume_24h:1e8*(12-i),market_cap_change_24h:i-5}));
+  const stability=rankStability(cats,5);
+  assert.equal(stability.count,12);
+  assert.equal(stability.variants.length,3);
+  for(const variant of stability.variants){
+    assert.ok(variant.topOverlap>=0&&variant.topOverlap<=5);
+    assert.ok(variant.spearman>=-1&&variant.spearman<=1);
+  }
+  assert.equal(rankStability(cats.slice(0,2)),null);
+  const same=rankStability(cats.map((c)=>({...c,market_cap_change_24h:2,volume_24h:c.market_cap/10})),5);
+  assert.ok(same.variants.every((v)=>v.spearman===1&&v.topOverlap===5));
+});
+test("scoreBreakdown default weights unchanged, alternate weights rescale parts",()=>{
+  const category={market_cap:1e10,volume_24h:1e9,market_cap_change_24h:4};
+  const base=scoreBreakdown(category);
+  assert.deepEqual(scoreBreakdown(category,{momentum:55,activity:30,scale:15}),base);
+  const alt=scoreBreakdown(category,{momentum:45,activity:40,scale:15});
+  assert.ok(alt.momentum<base.momentum&&alt.activity>base.activity);
+  assert.equal(scoreBreakdown(category,{momentum:-1}),null);
+});
+test("csv carries identity, mint, and delta columns",()=>{
+  const csv=rankedToCsv([{name:"Meme",tier:"Solana matched",signal:"Improving",score:50,completeness:100,evidenceStrength:60,breakdown:{momentum:30,activity:10,scale:10,anomalyPenalty:0},matchedPools:[{attributes:{name:"BONK / SOL"}}],identityMatchedPools:1,matchedDetails:[{matchType:"identity",mint:"mintbonk"}],delta:{prevScore:45,scoreDelta:5,prevRank:3,rankDelta:2},snapshotAt:"2026-12-11T00:00:00Z"}]);
+  assert.match(csv,/identity_matched_pools/);
+  assert.match(csv,/"identity"/);
+  assert.match(csv,/"mintbonk"/);
+  assert.match(csv,/score_delta/);
+});
+import { poolQuality, appendSnapshotHistory, rotationHistory } from "../src/core.js";
+test("member identity widens matching beyond top 3 and stays labelled",()=>{
+  const category={id:"parody-meme-coins",name:"Parody Meme Coins",market_cap:2e9,volume_24h:2e8,market_cap_change_24h:1,updated_at:"2026-12-11",top_3_coins_id:["other-coin"]};
+  const pool={attributes:{name:"TROLL / SOL",address:"p1",reserve_in_usd:"1500000",volume_usd:{h24:"90000"}},relationships:{base_token:{data:{id:"troll"}}}};
+  const tokens={troll:{attributes:{name:"Troll",symbol:"TROLL",address:"minttroll",coingecko_coin_id:"troll-2"}}};
+  assert.equal(matchPoolsToCategory(category,[pool],tokens).length,0);
+  const options={memberIdsByCategory:{"parody-meme-coins":["troll-2","solana","usd-coin"]}};
+  assert.equal(matchPoolsToCategory(category,[pool],tokens,options).length,1);
+  const detail=matchDetailsFor(category,pool,tokens,options);
+  assert.equal(detail.matchType,"identity-member");
+  assert.equal(detail.identitySource,"member");
+  assert.match(detail.reasons[0],/identity-member:coingecko_coin_id=troll-2/);
+  const ranked=rankCategories([category],10,[pool],tokens,options);
+  assert.equal(ranked[0].memberIdentityMatchedPools,1);
+  assert.equal(ranked[0].identityMatchedPools,0);
+  assert.equal(ranked[0].tier,"Solana matched");
+  const solPool={attributes:{name:"SOL / USDC",address:"p2",reserve_in_usd:"9000000",volume_usd:{h24:"1"}},relationships:{base_token:{data:{id:"sol"}}}};
+  const solTokens={sol:{attributes:{name:"Solana",symbol:"SOL",address:"mintsol",coingecko_coin_id:"solana"}}};
+  assert.equal(identityMatchFor(category,solPool,solTokens,["solana"]),null);
+});
+test("pool quality reads buy share, traders, and fdv ratio",()=>{
+  const pool={attributes:{address:"a",reserve_in_usd:"20000",fdv_usd:"2000000",volume_usd:{h24:"1000"},price_change_percentage:{h24:"1"},pool_created_at:"2020-01-01",transactions:{h24:{buys:30,sells:170,unique_traders:88}}}};
+  const q=poolQuality(pool);
+  assert.equal(q.trades24h,200);
+  assert.equal(q.buyShare24h,0.15);
+  assert.equal(q.uniqueTraders24h,88);
+  assert.equal(q.fdvReserveRatio,100);
+  const flags=poolRisk(pool);
+  assert.ok(flags.includes("sell heavy flow"));
+  assert.ok(flags.includes("fdv far above reserve"));
+  const quiet=poolQuality({attributes:{reserve_in_usd:"100000"}});
+  assert.equal(quiet.buyShare24h,null);
+  assert.equal(quiet.trades24h,null);
+});
+test("pool summary reports median reserve and sell heavy count",()=>{
+  const mk=(reserve,buys,sells)=>({attributes:{address:String(reserve),reserve_in_usd:String(reserve),volume_usd:{h24:"10"},price_change_percentage:{h24:"0"},pool_created_at:"2020-01-01",transactions:{h24:{buys,sells}}}});
+  const s=summarizePools([mk(10000,10,190),mk(30000,60,40),mk(200000,50,50)]);
+  assert.equal(s.medianReserve,30000);
+  assert.equal(s.trades24h,400);
+  assert.equal(s.sellHeavy,1);
+});
+test("snapshot history caps, prunes, and reports entrants exits persistence",()=>{
+  const snap=(at,items)=>makeSnapshot(items,at);
+  const a=snap("2026-12-11T00:00:00Z",[{id:"x",score:50,tier:"Global context",matchedReserve:0,evidenceStrength:1},{id:"y",score:40,tier:"Global context",matchedReserve:0,evidenceStrength:1}]);
+  const b=snap("2026-12-11T01:00:00Z",[{id:"x",score:55,tier:"Global context",matchedReserve:0,evidenceStrength:1},{id:"z",score:45,tier:"Global context",matchedReserve:0,evidenceStrength:1}]);
+  let history=appendSnapshotHistory([],a,Date.parse("2026-12-11T00:01:00Z"));
+  history=appendSnapshotHistory(history,a,Date.parse("2026-12-11T00:02:00Z"));
+  assert.equal(history.length,1);
+  history=appendSnapshotHistory(history,b,Date.parse("2026-12-11T01:01:00Z"));
+  assert.equal(history.length,2);
+  const current=[{id:"x",score:60},{id:"w",score:30}];
+  const result=rotationHistory(current,history,"2026-12-11T02:00:00Z");
+  assert.equal(result.snapshots,2);
+  assert.deepEqual(result.entrants,["w"]);
+  assert.deepEqual(result.exits,["z"]);
+  assert.equal(result.byId.x.appearances,2);
+  assert.equal(result.byId.x.topAppearances,2);
+  assert.equal(rotationHistory(current,[],"2026-12-11T02:00:00Z"),null);
+  assert.equal(appendSnapshotHistory([a],b,Date.parse("2026-12-25T00:00:00Z")).length,0);
+});
+test("validateRanked expanded checks catch double counted reserve",()=>{
+  const category={id:"meme-token",name:"Meme",market_cap:5e9,volume_24h:5e8,market_cap_change_24h:2,updated_at:"2026-12-11",top_3_coins_id:["bonk"]};
+  const pool={attributes:{name:"BONK / SOL",address:"p",reserve_in_usd:"250000",volume_usd:{h24:"1000"}},relationships:{base_token:{data:{id:"bonk"}}}};
+  const tokens={bonk:{attributes:{name:"Bonk",symbol:"BONK",address:"mintbonk",coingecko_coin_id:"bonk"}}};
+  const ranked=rankCategories([category],10,[pool],tokens);
+  assert.equal(validateRanked(ranked).total,11);
+  assert.equal(validateRanked(ranked).passed,11);
+  const bad=validateRanked([{...ranked[0],matchedReserve:999999}]);
+  assert.equal(bad.checks.find((c)=>c.name==="weighted reserve never exceeds unweighted").pass,false);
+});
+test("recap history line only when history exists",()=>{
+  const ranked=[{name:"Solana Ecosystem",tier:"Solana native",signal:"Improving",score:50,completeness:100,evidenceStrength:60,market_cap_change_24h:2,matchedPools:[]}];
+  assert.doesNotMatch(buildRecap(ranked,[],"2026-12-11T00:00:00Z"),/Rotation history/);
+  const withHistory=buildRecap(ranked,[],"2026-12-11T00:00:00Z",null,null,{snapshots:3,oldestFetchedAt:"2026-12-10T00:00:00Z",entrants:["a"],exits:[]});
+  assert.match(withHistory,/Rotation history in this browser: 3 stored snapshot/);
+  assert.match(withHistory,/not a CoinGecko historical series/);
+});

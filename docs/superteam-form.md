@@ -13,7 +13,8 @@ Live app or demo:
 https://achdhaw.github.io/solana-narrative-radar/
 
 Demo video:
-PLACEHOLDER, not uploaded yet. Listing requirement: public YouTube, Loom, or X link, viewable by anyone with the link. The local file docs/assets/demo-video.mp4 shows Public mode with no key and is only the source to upload. The entry has not been submitted yet.
+https://youtu.be/tt-Z3D_sNFU
+The local source file is docs/assets/demo-video.mp4, showing Public mode with no key. The entry was submitted on Superteam on 2026-12-11 and shows Edit Submission.
 
 How CoinGecko API is used:
 CoinGecko /coins/categories ranks Solana relevant narratives with capped momentum, turnover activity, scale, anomaly penalty, subscores, and completeness. CoinGecko /coins/markets with category solana-ecosystem adds breadth across 50 Solana ecosystem coins. Optional Pro mode reads the same endpoints plus /onchain/networks/solana/trending_pools on pro-api.coingecko.com with a visitor supplied key in tab memory only. Validated live with hackathon Analyst access on 2026-12-11, 785 categories, 50 Solana coins, 20 trending pools. Data powered by CoinGecko.
@@ -25,6 +26,6 @@ Team X handle:
 @DhannyWaluyo
 
 Notes for reviewers:
-Static site, no build step, no embedded API key. Public mode needs no key. Optional Pro mode uses a visitor supplied CoinGecko Pro key held in tab memory only, sent as a header, never stored or exported. Run node --test tests/*.test.js for the 27 unit tests. Screenshots and the demo video show Public mode with no key, not Analyst data; Analyst access was used only for the dated server side live check. Screenshots and video predate the latest evidence and keybar UI changes and need regeneration before submission. The public video link is still a placeholder and the entry has not been submitted yet. Dated live checks are in examples/live-check-20261210.md and examples/live-check-20261211.md, the second validated server side with hackathon Analyst access. Research and paper only, not financial advice.
+Static site, no build step, no embedded API key. Public mode needs no key. Optional Pro mode uses a visitor supplied CoinGecko Pro key held in tab memory only, sent as a header, never stored or exported. Run node --test tests/*.test.js for the 27 unit tests. Screenshots and the demo video show Public mode with no key, not Analyst data; Analyst access was used only for the dated server side live check. The 3 screenshots were regenerated on 2026-12-11 from the current build in Public mode with no key. The narrated demo video is on YouTube and the Superteam demo field points to it. Narrated demo video on YouTube: https://youtu.be/tt-Z3D_sNFU . The entry was submitted on Superteam on 2026-12-11 and shows Edit Submission. Dated live checks are in examples/live-check-20261210.md and examples/live-check-20261211.md, the second validated server side with hackathon Analyst access. Research and paper only, not financial advice.
 
 Final features: Solana native, Solana matched, and global context tiers, deduplicated tokenized categories, keyword pool matching with shared pool weighting and a stated match reason per pool, breadth excluding stablecoins for 24h and 7d, and top coin drilldown per category.

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Solana Narrative Radar</title><meta name="description" content="CoinGecko narrative rotation checked against live Solana DEX pools.">
+<link rel="stylesheet" href="src/styles.css"></head>
+<body>
+<header><div><p class="eyebrow">Long Tail Analytics track</p><h1>Solana Narrative Radar</h1>
+<p class="sub">Which narratives are gaining attention, which are cooling, and what live Solana pool activity actually matches the story?</p></div>
+<button id="refresh">Refresh live data</button></header>
+<section class="keybar"><label>CoinGecko Pro API key, optional<input id="apiKey" type="password" autocomplete="off" placeholder="Leave empty for public mode"></label><button id="applyKey" class="secondary">Use Pro endpoints</button><button id="clearKey" class="secondary">Clear key</button><span id="keyStatus">Public mode, no key</span><small>A key you paste here stays in tab memory only. It is sent only to CoinGecko as a header, never stored, exported, or put in a URL. Never paste a key you do not own.</small></section>
+<main>
+<section class="status" aria-live="polite">
+<div><span>Source status</span><strong id="status">Loading CoinGecko and GeckoTerminal</strong></div>
+<div><span>Fetched</span><strong id="fetched">Not yet</strong></div>
+<div><span>Method</span><strong>55 momentum, 30 activity, 15 scale, anomaly penalty</strong></div>
+</section>
+<section class="kpis" id="kpis"></section>
+<section class="grid">
+<article class="card wide"><div class="cardhead"><h2>Narrative rotation</h2><span>CoinGecko categories</span></div>
+<div class="controls"><input id="search" type="search" placeholder="Filter narratives" aria-label="Filter narratives">
+<select id="tierFilter" aria-label="Filter by tier"><option value="">All tiers</option><option>Solana native</option><option>Solana matched</option><option>Global context</option></select><select id="sortBy" aria-label="Sort narratives"><option value="score">Solana evidenced first, then score</option><option value="scoreOnly">Sort score only</option><option value="change">Sort 24h change</option><option value="matched">Sort matched reserve</option></select><select id="signalFilter" aria-label="Filter by signal"><option value="">All signals</option><option>Leading</option><option>Improving</option><option>Flat</option><option>Cooling</option><option>Lagging</option><option>Composition anomaly, verify before use</option></select></div>
+<div id="categories" class="rows"></div></article>
+<article class="card"><div class="cardhead"><h2>Insight</h2><span>Deterministic</span></div>
+<p id="insight">Waiting for live data.</p><h3>Solana ecosystem breadth</h3><div id="breadth" class="facts">Waiting for CoinGecko Solana ecosystem coins.</div>
+<h3>Category drilldown</h3><div id="drilldown" class="facts">Select a narrative to load its top CoinGecko coins.</div><h3>Shareable recap</h3><pre id="recap">No recap yet.</pre>
+<div class="actions"><button id="copy" class="secondary">Copy recap</button><button id="exportJson" class="secondary">Export JSON</button><button id="exportCsv" class="secondary">Export CSV</button></div></article>
+<article class="card full"><div class="cardhead"><h2>Solana pool context</h2><span>GeckoTerminal trending pools</span></div>
+<div class="tablewrap"><table><thead><tr><th>Pool</th><th>DEX</th><th>Reserve USD</th><th>Volume 24h USD</th><th>Turnover</th><th>Change 24h</th><th>Age</th><th>Risk flags</th></tr></thead>
+<tbody id="pools"></tbody></table></div></article>
+<article class="card"><div class="cardhead"><h2>Evidence ledger</h2><span>Traceable</span></div><ul id="evidence"></ul>
+<h3>Method in one minute</h3><p class="muted">Category momentum is capped at plus or minus 15% before scoring. Moves beyond 20% are penalized and labelled as possible composition changes. Pool matching is keyword based on pool and base token names, so it is context, not proof that a narrative caused pool activity.</p></article>
+</section></main>
+<footer>Data powered by <a href="https://www.coingecko.com/en/api" target="_blank" rel="noreferrer">CoinGecko</a>. On-chain data powered by <a href="https://www.geckoterminal.com" target="_blank" rel="noreferrer">GeckoTerminal</a>. Solana pool data is read only. Research only, not financial advice. No wallet, trade, or transaction is requested.</footer>
+<script type="module" src="src/app.js"></script></body></html>

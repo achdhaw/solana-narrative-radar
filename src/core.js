@@ -67,16 +67,19 @@ export function num(value) {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : NaN;
 }
-export function scoreBreakdown(category) {
+export const DEFAULT_WEIGHTS = { momentum: 55, activity: 30, scale: 15 };
+export function scoreBreakdown(category, weights = DEFAULT_WEIGHTS) {
   const change = num(category?.market_cap_change_24h);
   const marketCap = num(category?.market_cap);
   const volume = num(category?.volume_24h);
   if (![change, marketCap, volume].every(Number.isFinite) || marketCap <= 0 || volume < 0) return null;
+  const w = { ...DEFAULT_WEIGHTS, ...(weights || {}) };
+  if (![w.momentum, w.activity, w.scale].every((v) => Number.isFinite(v) && v >= 0)) return null;
   const cappedChange = Math.max(-15, Math.min(15, change));
   const turnover = volume / marketCap;
-  const momentum = ((cappedChange + 15) / 30) * 55;
-  const activity = Math.min(1, Math.log10(1 + turnover * 100) / 2) * 30;
-  const scale = Math.min(1, Math.max(0, (Math.log10(marketCap) - 7) / 5)) * 15;
+  const momentum = ((cappedChange + 15) / 30) * w.momentum;
+  const activity = Math.min(1, Math.log10(1 + turnover * 100) / 2) * w.activity;
+  const scale = Math.min(1, Math.max(0, (Math.log10(marketCap) - 7) / 5)) * w.scale;
   const anomalyPenalty = Math.abs(change) > 20 ? 18 : 0;
   const total = Math.max(0, Math.min(100, momentum + activity + scale - anomalyPenalty));
   const round = (v) => Math.round(v * 10) / 10;
@@ -147,6 +150,44 @@ function poolText(pool, tokenById = {}) {
   });
   return texts;
 }
+// Identity match: GeckoTerminal token records carry the Solana mint in
+// attributes.address and, when known, attributes.coingecko_coin_id.
+// CoinGecko category records carry top_3_coins_id. When the base token
+// coingecko_coin_id is one of the category top 3 coin ids, the pool is
+// matched by token identity (mint plus CoinGecko coin id), not by name
+// keywords. This only covers a category top 3 coins, so it is sparse by
+// design and never replaces the keyword fallback. It is labelled
+// separately everywhere so a reader can tell identity evidence from
+// keyword context. SOL and major stablecoin base tokens never match, so a
+// SOL base pool cannot create evidence through the solana coin id.
+const NEVER_MATCH_SYMBOLS = new Set(["sol", "usdc", "usdt"]);
+export function baseTokenOf(pool, tokenById = {}) {
+  const token = tokenById[pool?.relationships?.base_token?.data?.id]?.attributes || {};
+  return {
+    mint: typeof token.address === "string" && token.address ? token.address : null,
+    coingeckoCoinId: typeof token.coingecko_coin_id === "string" && token.coingecko_coin_id ? token.coingecko_coin_id : null,
+    name: token.name || null,
+    symbol: token.symbol || null
+  };
+}
+export function identityMatchFor(category, pool, tokenById = {}, memberIds = null) {
+  const topIds = Array.isArray(category?.top_3_coins_id) ? category.top_3_coins_id : [];
+  const members = Array.isArray(memberIds) ? memberIds : [];
+  if (!topIds.length && !members.length) return null;
+  const base = baseTokenOf(pool, tokenById);
+  if (!base.coingeckoCoinId) return null;
+  const source = topIds.includes(base.coingeckoCoinId) ? "top3" : members.includes(base.coingeckoCoinId) ? "member" : null;
+  if (!source) return null;
+  const symbol = String(base.symbol || poolText(pool, tokenById)[0]?.symbol || "").toLowerCase();
+  if (NEVER_MATCH_SYMBOLS.has(symbol)) return null;
+  return { type: source === "top3" ? "identity" : "identity-member", source, coingeckoCoinId: base.coingeckoCoinId, mint: base.mint };
+}
+function memberIdsFor(category, options) {
+  const map = options?.memberIdsByCategory;
+  if (!map || !category?.id) return null;
+  const ids = typeof map.get === "function" ? map.get(category.id) : map[category.id];
+  return Array.isArray(ids) ? ids : null;
+}
 function keywordMatches(text, keyword) {
   if (text.symbol === keyword) return true;
   const escaped = keyword.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -160,28 +201,74 @@ function keywordsFor(category) {
   return [...new Set(keywords)];
 }
 
-export function matchPoolsToCategory(category, pools, tokenById = {}) {
+export function matchPoolsToCategory(category, pools, tokenById = {}, options = {}) {
   const keywords = keywordsFor(category);
-  if (!keywords.length) return [];
-  return pools.filter((pool) => poolText(pool, tokenById).some((text) => {
-    if (["sol", "usdc", "usdt"].includes(text.symbol)) return false;
-    return keywords.some((word) => keywordMatches(text, word));
-  }));
+  const memberIds = memberIdsFor(category, options);
+  return (pools || []).filter((pool) => {
+    if (identityMatchFor(category, pool, tokenById, memberIds)) return true;
+    if (!keywords.length) return false;
+    return poolText(pool, tokenById).some((text) => {
+      if (NEVER_MATCH_SYMBOLS.has(text.symbol)) return false;
+      return keywords.some((word) => keywordMatches(text, word));
+    });
+  });
 }
 
-export function matchReasonsFor(category, pool, tokenById = {}) {
+export function matchReasonsFor(category, pool, tokenById = {}, options = {}) {
   const keywords = keywordsFor(category);
-  const texts = poolText(pool, tokenById).filter((text) => !["sol", "usdc", "usdt"].includes(text.symbol));
-  return [...new Set(keywords.filter((word) => texts.some((text) => keywordMatches(text, word))))];
+  const texts = poolText(pool, tokenById).filter((text) => !NEVER_MATCH_SYMBOLS.has(text.symbol));
+  const reasons = keywords.filter((word) => texts.some((text) => keywordMatches(text, word)));
+  const identity = identityMatchFor(category, pool, tokenById, memberIdsFor(category, options));
+  if (identity) reasons.unshift(`${identity.type}:coingecko_coin_id=${identity.coingeckoCoinId}`);
+  return [...new Set(reasons)];
 }
 
-export function rankCategories(categories, limit = 12, pools = [], tokenById = {}) {
+// One detail record per matched pool, aligned with matchedPools order.
+// matchType is "identity" when the mint backed CoinGecko coin id is in the
+// category top 3, otherwise "keyword". The mint is reported when the
+// source provides it, never inferred from the pool name.
+export function matchDetailsFor(category, pool, tokenById = {}, options = {}) {
+  const identity = identityMatchFor(category, pool, tokenById, memberIdsFor(category, options));
+  const base = baseTokenOf(pool, tokenById);
+  return {
+    poolAddress: pool?.attributes?.address || null,
+    poolName: pool?.attributes?.name || null,
+    matchType: identity ? identity.type : "keyword",
+    identitySource: identity ? identity.source : null,
+    coingeckoCoinId: identity ? identity.coingeckoCoinId : base.coingeckoCoinId,
+    mint: base.mint,
+    reasons: matchReasonsFor(category, pool, tokenById, options)
+  };
+}
+
+// Merge trending pool pages into one wider sample. Pages can overlap as
+// trending order shifts between requests, so pools are deduplicated by
+// pool address (falling back to record id), keeping the earliest, highest
+// ranked occurrence. Nothing is fabricated: the result is only pools the
+// source returned.
+export function mergePoolPages(pages) {
+  const seen = new Set();
+  const pools = [];
+  let inputCount = 0;
+  for (const page of pages || []) {
+    for (const pool of Array.isArray(page) ? page : []) {
+      inputCount += 1;
+      const key = pool?.attributes?.address || pool?.id || null;
+      if (key && seen.has(key)) continue;
+      if (key) seen.add(key);
+      pools.push(pool);
+    }
+  }
+  return { pools, inputCount, duplicatesRemoved: inputCount - pools.length };
+}
+
+export function rankCategories(categories, limit = 12, pools = [], tokenById = {}, options = {}) {
   if (!Array.isArray(categories)) return [];
   return categories
     .filter(isRelevantCategory)
     .map((category) => {
       const breakdown = scoreBreakdown(category);
-      const matchedPools = matchPoolsToCategory(category, pools, tokenById);
+      const matchedPools = matchPoolsToCategory(category, pools, tokenById, options);
       const matchedReserve = matchedPools.reduce((sum, p) => sum + (Number(p.attributes?.reserve_in_usd) || 0), 0);
       const matchedVolume = matchedPools.reduce((sum, p) => sum + (Number(p.attributes?.volume_usd?.h24) || 0), 0);
       return {
@@ -191,7 +278,11 @@ export function rankCategories(categories, limit = 12, pools = [], tokenById = {
         breakdown,
         signal: categorySignal(category),
         matchedPools,
-        matchedReasons: matchedPools.map((pool) => matchReasonsFor(category, pool, tokenById)),
+        matchedReasons: matchedPools.map((pool) => matchReasonsFor(category, pool, tokenById, options)),
+        matchedDetails: matchedPools.map((pool) => matchDetailsFor(category, pool, tokenById, options)),
+        identityMatchedPools: matchedPools.filter((pool) => identityMatchFor(category, pool, tokenById, memberIdsFor(category, options))?.source === "top3").length,
+        memberIdentityMatchedPools: matchedPools.filter((pool) => identityMatchFor(category, pool, tokenById, memberIdsFor(category, options))?.source === "member").length,
+        unweightedMatchedReserve: matchedReserve,
         matchedReserve,
         matchedVolume,
         confidence: evidenceStrengthFor(category, matchedPools),
@@ -224,6 +315,22 @@ export function rankCategories(categories, limit = 12, pools = [], tokenById = {
     .slice(0, limit);
 }
 
+export function poolQuality(pool) {
+  const a = pool?.attributes || {};
+  const tx = a.transactions?.h24 || {};
+  const buys = Number(tx.buys), sells = Number(tx.sells);
+  const trades = Number.isFinite(buys) && Number.isFinite(sells) ? buys + sells : null;
+  const reserve = Number(a.reserve_in_usd), fdv = Number(a.fdv_usd);
+  return {
+    buys24h: Number.isFinite(buys) ? buys : null,
+    sells24h: Number.isFinite(sells) ? sells : null,
+    trades24h: trades,
+    buyShare24h: trades > 0 ? Math.round((buys / trades) * 1000) / 1000 : null,
+    uniqueTraders24h: Number.isFinite(Number(tx.unique_traders)) ? Number(tx.unique_traders) : null,
+    fdvUsd: Number.isFinite(fdv) && fdv > 0 ? fdv : null,
+    fdvReserveRatio: Number.isFinite(fdv) && reserve > 0 ? Math.round((fdv / reserve) * 10) / 10 : null
+  };
+}
 export function poolRisk(pool, now = Date.now()) {
   const a = pool?.attributes || {};
   const reserve = Number(a.reserve_in_usd);
@@ -237,6 +344,9 @@ export function poolRisk(pool, now = Date.now()) {
   if (Number.isFinite(change) && Math.abs(change) > 100) flags.push("extreme 24h move");
   if (ageHours !== null && ageHours < 48) flags.push("new pool");
   if (!a.address) flags.push("missing pool address");
+  const quality = poolQuality(pool);
+  if (quality.trades24h >= 100 && quality.buyShare24h !== null && quality.buyShare24h < 0.4) flags.push("sell heavy flow");
+  if (quality.fdvReserveRatio !== null && quality.fdvReserveRatio > 50 && reserve < 50000) flags.push("fdv far above reserve");
   return flags;
 }
 
@@ -245,7 +355,14 @@ export function summarizePools(pools) {
   const reserve = valid.reduce((s, p) => s + Number(p.attributes.reserve_in_usd), 0);
   const volume = valid.reduce((s, p) => s + (Number(p.attributes.volume_usd?.h24) || 0), 0);
   const flagged = valid.filter((p) => poolRisk(p).length).length;
-  return { count: valid.length, reserve, volume, turnover: reserve ? volume / reserve : null, flagged };
+  const reserves = valid.map((p) => Number(p.attributes.reserve_in_usd)).sort((a, b) => a - b);
+  const mid = Math.floor(reserves.length / 2);
+  const medianReserve = reserves.length ? (reserves.length % 2 ? reserves[mid] : (reserves[mid - 1] + reserves[mid]) / 2) : null;
+  const qualities = valid.map(poolQuality);
+  const withTrades = qualities.filter((q) => q.trades24h !== null);
+  return { count: valid.length, reserve, medianReserve, volume, turnover: reserve ? volume / reserve : null, flagged,
+    trades24h: withTrades.reduce((sum, q) => sum + q.trades24h, 0),
+    sellHeavy: qualities.filter((q) => q.trades24h >= 100 && q.buyShare24h !== null && q.buyShare24h < 0.4).length };
 }
 
 const STABLE_SYMBOLS = new Set(["usdt","usdc","dai","usds","usde","fdusd","pyusd","usdg"]);
@@ -265,7 +382,162 @@ export function solanaBreadth(coins) {
   return { count: valid.length, positive, positiveShare: positive / valid.length, medianChange24h: median, medianChange7d, positive7d, volume24h: volume, topMover, excludedStablecoins: (coins || []).filter((c)=>STABLE_SYMBOLS.has(String(c.symbol||"").toLowerCase())).length, excludedMissingData: (coins || []).filter((c)=>!STABLE_SYMBOLS.has(String(c.symbol||"").toLowerCase())&&!Number.isFinite(num(c.price_change_percentage_24h))).length, count7d: changes7d.length };
 }
 
-export function buildRecap(ranked, pools, fetchedAt, breadth = null) {
+// Rotation delta between snapshots. A snapshot is a small, validated
+// record of one ranked load. Delta compares the current ranked set with a
+// previous snapshot from the same browser, so it shows how scores, ranks,
+// tiers, and matched reserve moved over a stated window. It is not a
+// historical series and says nothing about periods before the snapshot.
+export const SNAPSHOT_MIN_GAP_MS = 5 * 60 * 1000;
+export const SNAPSHOT_MAX_AGE_MS = 7 * 24 * 3600 * 1000;
+export function makeSnapshot(ranked, fetchedAt, limit = 60) {
+  const at = Date.parse(fetchedAt);
+  if (!Number.isFinite(at) || !Array.isArray(ranked)) return null;
+  return {
+    version: 1,
+    fetchedAt: new Date(at).toISOString(),
+    items: ranked.slice(0, limit).map((item, index) => ({
+      id: item.id,
+      rank: index + 1,
+      score: item.score,
+      tier: item.tier,
+      marketCapChange24h: num(item.market_cap_change_24h),
+      matchedReserve: Number(item.matchedReserve) || 0,
+      evidenceStrength: item.evidenceStrength
+    })).filter((item) => item.id && Number.isFinite(item.score))
+  };
+}
+export function validSnapshot(snapshot, now = Date.now()) {
+  if (!snapshot || snapshot.version !== 1 || !Array.isArray(snapshot.items) || !snapshot.items.length) return false;
+  const at = Date.parse(snapshot.fetchedAt);
+  if (!Number.isFinite(at) || at > now || now - at > SNAPSHOT_MAX_AGE_MS) return false;
+  return snapshot.items.every((item) => item && typeof item.id === "string" && Number.isFinite(item.score) && Number.isFinite(item.rank));
+}
+// Returns null when there is no usable previous snapshot, otherwise a map
+// by category id plus window metadata. Categories absent from the
+// previous snapshot get delta null with isNew true, never a zero delta.
+export function rotationDelta(ranked, previous, fetchedAt) {
+  const now = Date.parse(fetchedAt);
+  if (!Number.isFinite(now) || !validSnapshot(previous, now)) return null;
+  const ageMs = now - Date.parse(previous.fetchedAt);
+  if (ageMs < SNAPSHOT_MIN_GAP_MS) return null;
+  const prevById = new Map(previous.items.map((item) => [item.id, item]));
+  const byId = {};
+  (ranked || []).forEach((item, index) => {
+    const prev = prevById.get(item.id);
+    if (!prev) { byId[item.id] = { isNew: true, scoreDelta: null, rankDelta: null, prevRank: null, prevScore: null, tierChanged: false, matchedReserveDelta: null }; return; }
+    byId[item.id] = {
+      isNew: false,
+      prevScore: prev.score,
+      scoreDelta: Math.round((item.score - prev.score) * 10) / 10,
+      prevRank: prev.rank,
+      rankDelta: prev.rank - (index + 1),
+      prevTier: prev.tier,
+      tierChanged: prev.tier !== item.tier,
+      matchedReserveDelta: Math.round((Number(item.matchedReserve) || 0) - (Number(prev.matchedReserve) || 0))
+    };
+  });
+  const movers = Object.entries(byId)
+    .filter(([, delta]) => !delta.isNew)
+    .sort((a, b) => Math.abs(b[1].scoreDelta) - Math.abs(a[1].scoreDelta))
+    .slice(0, 3)
+    .map(([id, delta]) => ({ id, scoreDelta: delta.scoreDelta, rankDelta: delta.rankDelta }));
+  return { previousFetchedAt: previous.fetchedAt, ageMs, byId, movers, comparedCount: Object.values(byId).filter((d) => !d.isNew).length };
+}
+
+export const HISTORY_MAX_SNAPSHOTS = 12;
+export function appendSnapshotHistory(history, snapshot, now = Date.now()) {
+  const kept = (Array.isArray(history) ? history : []).filter((entry) => validSnapshot(entry, now));
+  if (!validSnapshot(snapshot, now)) return kept.slice(-HISTORY_MAX_SNAPSHOTS);
+  const last = kept[kept.length - 1];
+  if (last && Date.parse(snapshot.fetchedAt) - Date.parse(last.fetchedAt) < SNAPSHOT_MIN_GAP_MS) return kept.slice(-HISTORY_MAX_SNAPSHOTS);
+  return [...kept, snapshot].slice(-HISTORY_MAX_SNAPSHOTS);
+}
+// Persistence and entrants or exits across stored browser snapshots.
+// Denominator is always stated; with fewer than two usable snapshots the
+// result is null, never a fabricated zero history.
+export function rotationHistory(ranked, history, fetchedAt, topN = 10) {
+  const now = Date.parse(fetchedAt);
+  if (!Number.isFinite(now)) return null;
+  const usable = (Array.isArray(history) ? history : []).filter((entry) => validSnapshot(entry, now) && now - Date.parse(entry.fetchedAt) >= SNAPSHOT_MIN_GAP_MS);
+  if (!usable.length) return null;
+  const previous = usable[usable.length - 1];
+  const currentIds = new Set((ranked || []).map((item) => item.id));
+  const prevIds = new Set(previous.items.map((item) => item.id));
+  const byId = {};
+  for (const item of ranked || []) {
+    const appearances = usable.filter((entry) => entry.items.some((x) => x.id === item.id)).length;
+    const topAppearances = usable.filter((entry) => entry.items.some((x) => x.id === item.id && x.rank <= topN)).length;
+    byId[item.id] = { appearances, topAppearances, snapshots: usable.length };
+  }
+  return {
+    snapshots: usable.length,
+    oldestFetchedAt: usable[0].fetchedAt,
+    previousFetchedAt: previous.fetchedAt,
+    entrants: [...currentIds].filter((id) => !prevIds.has(id)),
+    exits: [...prevIds].filter((id) => !currentIds.has(id)),
+    byId
+  };
+}
+
+// Method validation on the current snapshot only. These are deterministic
+// self checks plus a weight sensitivity check: how much the top of the
+// ranking moves when momentum, activity, and scale weights change. This
+// is not a backtest and not evidence that scores predict returns, because
+// no historical outcome data is used.
+export function validateRanked(ranked) {
+  const items = Array.isArray(ranked) ? ranked : [];
+  const checks = [];
+  const add = (name, pass, detail) => checks.push({ name, pass: Boolean(pass), detail });
+  add("scores within 0 to 100", items.every((i) => Number.isFinite(i.score) && i.score >= 0 && i.score <= 100), `${items.length} ranked categories`);
+  add("breakdown sums to total", items.every((i) => {
+    if (!i.breakdown) return false;
+    const raw = i.breakdown.momentum + i.breakdown.activity + i.breakdown.scale - i.breakdown.anomalyPenalty;
+    return Math.abs(Math.max(0, Math.min(100, raw)) - i.score) <= 0.31;
+  }), "momentum plus activity plus scale minus anomaly penalty, clamped");
+  add("Solana matched reserve floor", items.filter((i) => i.tier === "Solana matched").every((i) => i.matchedReserve >= MIN_MATCHED_RESERVE_USD), `weighted matched reserve at least USD ${MIN_MATCHED_RESERVE_USD}`);
+  add("evidence strength within 0 to 100", items.every((i) => Number.isFinite(i.evidenceStrength) && i.evidenceStrength >= 0 && i.evidenceStrength <= 100), "matched reserve and pool quality driven");
+  add("every matched pool has a stated reason", items.every((i) => (i.matchedReasons || []).length === (i.matchedPools || []).length && (i.matchedReasons || []).every((r) => r.length > 0)), "keyword or identity reason per pool");
+  add("no duplicate category ids", new Set(items.map((i) => i.id)).size === items.length, `${items.length} unique ids`);
+  const firstAnomaly = items.findIndex((i) => i.signal?.startsWith("Composition"));
+  add("composition anomalies ranked after clean categories", firstAnomaly === -1 || items.slice(firstAnomaly).every((i) => i.signal?.startsWith("Composition")), firstAnomaly === -1 ? "no anomalies in set" : `first anomaly at rank ${firstAnomaly + 1}`);
+  add("identity matches carry a coin id", items.every((i) => (i.matchedDetails || []).filter((d) => d.matchType !== "keyword").every((d) => Boolean(d.coingeckoCoinId))), "top3 and member identity are mint backed");
+  add("weighted reserve never exceeds unweighted", items.every((i) => (i.matchedReserve || 0) <= (i.unweightedMatchedReserve ?? i.matchedReserve ?? 0) + 0.01), "shared pools are split, never double counted");
+  add("tier agrees with reserve floor", items.every((i) => i.tier !== "Solana matched" || (i.matchedPools || []).length > 0), "Solana matched needs matched pools and the reserve floor");
+  add("delta values finite or explicitly new", items.every((i) => !i.delta || i.delta.isNew || Number.isFinite(i.delta.scoreDelta)), "no fabricated zero delta");
+  return { passed: checks.filter((c) => c.pass).length, total: checks.length, checks };
+}
+function spearman(rankA, rankB) {
+  const ids = [...rankA.keys()].filter((id) => rankB.has(id));
+  if (ids.length < 3) return null;
+  const d2 = ids.reduce((sum, id) => sum + (rankA.get(id) - rankB.get(id)) ** 2, 0);
+  const n = ids.length;
+  return Math.round((1 - (6 * d2) / (n * (n * n - 1))) * 1000) / 1000;
+}
+export function rankStability(categories, topN = 10) {
+  const scored = (categories || []).filter(isRelevantCategory)
+    .map((category) => ({ category, base: scoreBreakdown(category) }))
+    .filter((entry) => entry.base && !categorySignal(entry.category).startsWith("Composition"));
+  if (scored.length < 3) return null;
+  const rankWith = (weights) => new Map(
+    scored.map((entry) => ({ id: entry.category.id, total: scoreBreakdown(entry.category, weights)?.total ?? -1 }))
+      .sort((a, b) => b.total - a.total)
+      .map((entry, index) => [entry.id, index + 1])
+  );
+  const baseRanks = rankWith(DEFAULT_WEIGHTS);
+  const baseTop = new Set([...baseRanks.entries()].filter(([, rank]) => rank <= topN).map(([id]) => id));
+  const variants = [
+    { label: "activity heavier 45/40/15", weights: { momentum: 45, activity: 40, scale: 15 } },
+    { label: "momentum heavier 65/20/15", weights: { momentum: 65, activity: 20, scale: 15 } },
+    { label: "equal thirds 34/33/33", weights: { momentum: 34, activity: 33, scale: 33 } }
+  ].map((variant) => {
+    const ranks = rankWith(variant.weights);
+    const overlap = [...baseTop].filter((id) => (ranks.get(id) || Infinity) <= topN).length;
+    return { label: variant.label, weights: variant.weights, topOverlap: overlap, topN: Math.min(topN, scored.length), spearman: spearman(baseRanks, ranks) };
+  });
+  return { count: scored.length, topN: Math.min(topN, scored.length), baseWeights: { ...DEFAULT_WEIGHTS }, variants };
+}
+
+export function buildRecap(ranked, pools, fetchedAt, breadth = null, delta = null, history = null) {
   const clean = ranked.filter((item) => !item.signal.startsWith("Composition"));
   const leader = clean.find((item) => item.tier !== "Global context") || null;
   const globalLeader = clean.find((item) => item.tier === "Global context") || null;
@@ -278,7 +550,9 @@ export function buildRecap(ranked, pools, fetchedAt, breadth = null) {
     globalLeader ? `Global context leader, not Solana evidence: ${globalLeader.name}, score ${globalLeader.score}/100, matched Solana pools ${globalLeader.matchedPools?.length || 0}.` : "Global context leader: unavailable.",
     laggard ? `Weakest tracked narrative: ${laggard.name}, ${Number(laggard.market_cap_change_24h).toFixed(2)}% in 24h.` : "Weakest narrative: unavailable.",
     breadth ? `Solana ecosystem breadth excluding stablecoins: ${breadth.positive}/${breadth.count} tracked coins positive in 24h, median ${breadth.medianChange24h.toFixed(2)}%, 7d median ${breadth.medianChange7d == null ? "n/a" : breadth.medianChange7d.toFixed(2) + "%"}.` : "Solana ecosystem breadth: unavailable.",
-    pool ? `Top trending Solana pool: ${String(pool.name || "Unnamed pool").replace(/\s+/g, " ")}, reserve USD ${Number(pool.reserve_in_usd || 0).toLocaleString("en-US", {maximumFractionDigits: 0})}, 24h volume USD ${Number(pool.volume_usd?.h24 || 0).toLocaleString("en-US", {maximumFractionDigits: 0})}. Tracked pool reserve USD ${summary.reserve.toLocaleString("en-US", {maximumFractionDigits: 0})}.` : "Trending pool: unavailable.",
+    pool ? `Top trending Solana pool: ${String(pool.name || "Unnamed pool").replace(/\s+/g, " ")}, reserve USD ${Number(pool.reserve_in_usd || 0).toLocaleString("en-US", {maximumFractionDigits: 0})}, 24h volume USD ${Number(pool.volume_usd?.h24 || 0).toLocaleString("en-US", {maximumFractionDigits: 0})}. Tracked pool reserve USD ${summary.reserve.toLocaleString("en-US", {maximumFractionDigits: 0})} across ${summary.count} sampled pools.` : "Trending pool: unavailable.",
+    delta ? `Rotation since previous snapshot ${delta.previousFetchedAt}: ${delta.comparedCount} categories compared, largest score moves ${delta.movers.map((m) => `${m.id} ${m.scoreDelta >= 0 ? "+" : ""}${m.scoreDelta}`).join(", ") || "none"}.` : "Rotation delta: no previous snapshot at least 5 minutes old in this browser yet.",
+    ...(history ? [`Rotation history in this browser: ${history.snapshots} stored snapshot(s) since ${history.oldestFetchedAt}, entrants since previous snapshot ${history.entrants.length}, exits ${history.exits.length}. Browser local only, not a CoinGecko historical series.`] : []),
     "Data powered by CoinGecko. On-chain data powered by GeckoTerminal. Research only, not financial advice."
   ];
   return lines.join("\n");
@@ -286,7 +560,7 @@ export function buildRecap(ranked, pools, fetchedAt, breadth = null) {
 
 export function rankedToCsv(ranked) {
   const esc = (v) => { const text = String(v ?? ""); const safe = /^[=+\-@]/.test(text) ? "'" + text : text; return `"${safe.replace(/"/g, '""')}"`; };
-  const rows = [["name","tier","signal","score","completeness","evidence_strength","momentum","activity","scale","anomaly_penalty","market_cap_change_24h_pct","turnover","market_cap_usd","volume_24h_usd","matched_pools","shared_matched_pools","matched_pool_names","matched_reserve_weighted_usd","matched_volume_weighted_usd","fetched_at","attribution"]];
-  for (const item of ranked) rows.push([item.name,item.tier,item.signal,item.score,item.completeness,item.evidenceStrength,item.breakdown?.momentum,item.breakdown?.activity,item.breakdown?.scale,item.breakdown?.anomalyPenalty,item.market_cap_change_24h,item.turnover,item.market_cap,item.volume_24h,item.matchedPools?.length || 0,item.sharedMatchedPools || 0,(item.matchedPools||[]).map(p=>p.attributes?.name).join("; "),item.matchedReserve || 0,item.matchedVolume || 0,item.fetchedAt || "","Data powered by CoinGecko. On-chain data powered by GeckoTerminal."]);
+  const rows = [["name","tier","signal","score","completeness","evidence_strength","momentum","activity","scale","anomaly_penalty","market_cap_change_24h_pct","turnover","market_cap_usd","volume_24h_usd","matched_pools","identity_matched_pools","member_identity_matched_pools","shared_matched_pools","matched_pool_names","matched_match_types","matched_mints","matched_reserve_weighted_usd","matched_volume_weighted_usd","prev_score","score_delta","prev_rank","rank_delta","snapshot_at","fetched_at","attribution"]];
+  for (const item of ranked) rows.push([item.name,item.tier,item.signal,item.score,item.completeness,item.evidenceStrength,item.breakdown?.momentum,item.breakdown?.activity,item.breakdown?.scale,item.breakdown?.anomalyPenalty,item.market_cap_change_24h,item.turnover,item.market_cap,item.volume_24h,item.matchedPools?.length || 0,item.identityMatchedPools || 0,item.memberIdentityMatchedPools || 0,item.sharedMatchedPools || 0,(item.matchedPools||[]).map(p=>p.attributes?.name).join("; "),(item.matchedDetails||[]).map(d=>d.matchType).join("; "),(item.matchedDetails||[]).map(d=>d.mint||"").join("; "),item.matchedReserve || 0,item.matchedVolume || 0,item.delta?.prevScore ?? "",item.delta?.scoreDelta ?? "",item.delta?.prevRank ?? "",item.delta?.rankDelta ?? "",item.snapshotAt || "",item.fetchedAt || "","Data powered by CoinGecko. On-chain data powered by GeckoTerminal."]);
   return rows.map((row) => row.map(esc).join(",")).join("\n");
 }

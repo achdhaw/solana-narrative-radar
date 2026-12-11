@@ -4,7 +4,7 @@ Long Tail Analytics, Data and Media entry. Solana Narrative Radar ranks Solana r
 
 > Repository: https://github.com/achdhaw/solana-narrative-radar
 > Live app: https://achdhaw.github.io/solana-narrative-radar/
-> The screenshots and the 30 second demo video in docs/assets show Public mode with no key. They do not show Analyst data. Analyst access was used only for the dated server side live check in examples/live-check-20261211.md. A public YouTube, Loom, or X video link is still a placeholder, and the entry has not been submitted yet. The screenshots and video predate the latest evidence and keybar UI changes and need regeneration before submission.
+> The screenshots and the narrated demo video in docs/assets show Public mode with no key. They do not show Analyst data. Analyst access was used only for the dated server side live check in examples/live-check-20261211.md. Narrated demo video on YouTube: https://youtu.be/tt-Z3D_sNFU . The entry was submitted on Superteam on 2026-12-11 and shows Edit Submission. The 3 screenshots were regenerated on 2026-12-11 from the current local build in Public mode with no key, data fetched 2026-12-11T07:50:19.786Z, and show the collapsed optional key panel and current evidence wording. The narrated demo video was published on YouTube and the Superteam demo field was updated to that link on 2026-12-11.
 
 ![Solana Narrative Radar overview](docs/assets/screenshot-1-overview.png)
 ![Narrative ranking and breadth](docs/assets/screenshot-2-ranking.png)
@@ -17,7 +17,7 @@ Built for the Long Tail hackathon in December 2026 as a new project for this tra
 Live app: https://achdhaw.github.io/solana-narrative-radar/
 Repository: https://github.com/achdhaw/solana-narrative-radar
 
-Video file: `docs/assets/demo-video.mp4` in this repository, under 3 minutes, showing Public mode with no key. The public YouTube, Loom, or X video link is still a placeholder. The submission form must link the same video on YouTube, Loom, or X, viewable by anyone with the link, as the listing requires. The entry has not been submitted yet.
+Video file: `docs/assets/demo-video.mp4` in this repository, under 3 minutes, showing Public mode with no key. Narrated demo video on YouTube: https://youtu.be/tt-Z3D_sNFU . The entry was submitted on Superteam on 2026-12-11 and shows Edit Submission.
 
 Run locally:
 

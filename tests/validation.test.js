@@ -60,3 +60,37 @@ test("recap carries the historical validation line with its limits", () => {
   const recap = buildRecap(ranked, [], "2026-12-11T00:00:00.000Z", null, null, null, historicalRotationValidation([]));
   assert.match(recap, /Historical validation: insufficient history/);
 });
+
+import { dailyReturnGuardStats } from "../src/core.js";
+test("lagged association stays insufficient under 8 category observations", () => {
+  const small = (fetchedAt, bump) => snapshot(fetchedAt, [
+    { id: "a", score: 50 + bump, evidence: 10 },
+    { id: "b", score: 40 + bump, evidence: 20 },
+    { id: "c", score: 30 + bump, evidence: 30 }
+  ]);
+  const v = historicalRotationValidation([
+    small("2026-12-11T00:00:00.000Z", 0),
+    small("2026-12-11T02:00:00.000Z", 1),
+    small("2026-12-11T04:00:00.000Z", 2)
+  ]);
+  assert.equal(v.lagged.observations, 6);
+  assert.equal(v.verdict, "insufficient history");
+  assert.equal(v.lagged.evidenceVsNextScoreDelta, null);
+});
+test("daily return guard stats count cap and anomaly exceedances", () => {
+  // Synthetic arithmetic fixture only, labelled as such. It checks counting,
+  // it is not market data. Recorded aggregates are in
+  // examples/recorded-validation-20261211.md.
+  const prices = Array.from({ length: 40 }, () => 100);
+  prices[10] = 116; prices[11] = 100; prices[20] = 125; prices[21] = 100;
+  const stats = dailyReturnGuardStats(prices);
+  assert.equal(stats.returns, 39);
+  assert.equal(stats.cap15Exceedances, 3);
+  assert.equal(stats.anomaly20Exceedances, 1);
+  assert.match(stats.verdict, /not score validation/);
+});
+test("daily return guard stats refuse short or dirty series", () => {
+  assert.equal(dailyReturnGuardStats([100, 101, 102]), null);
+  assert.equal(dailyReturnGuardStats(null), null);
+  assert.equal(dailyReturnGuardStats(Array.from({ length: 40 }, () => -5)), null);
+});

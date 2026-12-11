@@ -98,10 +98,13 @@ test("pool matching uses base token only, never quote SOL",()=>{
 });
 
 import { matchReasonsFor, evidenceStrengthFor } from "../src/core.js";
-test("match reasons state the keyword and evidence strength can reach 100",()=>{
+test("match reasons state the keyword and evidence strength needs strong Solana pools",()=>{
   const pool={attributes:{name:"BONK / SOL"},relationships:{base_token:{data:{id:"solana_bonk"}}}};
   assert.ok(matchReasonsFor({id:"meme",name:"Meme"},pool).includes("bonk"));
-  assert.equal(evidenceStrengthFor({market_cap_change_24h:1,market_cap:2e9,volume_24h:2e8},[{},{},{}]),100);
+  const complete={id:"meme",name:"Meme",market_cap_change_24h:1,market_cap:2e9,volume_24h:2e8,updated_at:"2026-12-11",top_3_coins_id:["a"]};
+  const strong=[0,1,2,3].map(()=>({attributes:{reserve_in_usd:"3000000"}}));
+  assert.equal(evidenceStrengthFor(complete,strong),100);
+  assert.ok(evidenceStrengthFor(complete,[{},{},{}])<=25);
 });
 test("family dedup never drops Solana native categories",()=>{
   const cats=[
@@ -110,4 +113,57 @@ test("family dedup never drops Solana native categories",()=>{
   ];
   const ranked=rankCategories(cats,10,[],{});
   assert.ok(ranked.some(i=>i.id==="solana-defi"));
+});
+
+test("regression: generic pepe dust pool gives no meme subcategory Solana evidence",()=>{
+  // QEPE/WBTC style pool. The base token name carries the generic keyword
+  // pepe. Total reserve USD 14.044, so shared across four subcategories the
+  // old weighted matched reserve was USD 3.511 each, yet all four were
+  // labelled Solana matched with evidence 60. That must never recur.
+  const pool={attributes:{name:"QEPE / WBTC",address:"qepepool",reserve_in_usd:"14.044",volume_usd:{h24:"100"}},relationships:{base_token:{data:{id:"qepe"}}}};
+  const tokens={qepe:{attributes:{name:"QEPE Pepe",symbol:"QEPE"}}};
+  const subcategories=[
+    {id:"chinese-meme",name:"Chinese Meme"},
+    {id:"desci-meme",name:"Desci Meme"},
+    {id:"commodities-meme",name:"Commodities Meme"},
+    {id:"country-themed-meme",name:"Country-Themed Meme"}
+  ].map((c)=>({...c,market_cap:5e9,volume_24h:5e8,market_cap_change_24h:2,updated_at:"2026-12-11",top_3_coins_id:["a"]}));
+  for(const category of subcategories){
+    assert.equal(matchPoolsToCategory(category,[pool],tokens).length,0,category.id);
+    assert.deepEqual(matchReasonsFor(category,pool,tokens),[],category.id);
+  }
+  const generic={id:"meme-token",name:"Meme",market_cap:5e9,volume_24h:5e8,market_cap_change_24h:2,updated_at:"2026-12-11",top_3_coins_id:["a"]};
+  assert.equal(matchPoolsToCategory(generic,[pool],tokens).length,1);
+  const ranked=rankCategories([...subcategories,generic],10,[pool],tokens);
+  for(const item of ranked){
+    assert.notEqual(item.tier,"Solana matched",item.id);
+    assert.ok(item.evidenceStrength<=25,`${item.id} evidence ${item.evidenceStrength}`);
+  }
+});
+test("meme subcategories match only subcategory specific keywords",()=>{
+  const mk=(name,symbol)=>({attributes:{name:`${symbol} / SOL`,reserve_in_usd:"200000"},relationships:{base_token:{data:{id:symbol}}}});
+  const panda=mk("Panda Coin","PANDA"); const gold=mk("Gold Reserve","GOLD");
+  const tokens={PANDA:{attributes:{name:"Panda Coin",symbol:"PANDA"}},GOLD:{attributes:{name:"Gold Reserve",symbol:"GOLD"}}};
+  assert.equal(matchPoolsToCategory({id:"chinese-meme",name:"Chinese Meme"},[panda],tokens).length,1);
+  assert.equal(matchPoolsToCategory({id:"desci-meme",name:"Desci Meme"},[panda],tokens).length,0);
+  assert.equal(matchPoolsToCategory({id:"commodities-meme",name:"Commodities Meme"},[gold],tokens).length,1);
+  assert.equal(matchPoolsToCategory({id:"chinese-meme",name:"Chinese Meme"},[gold],tokens).length,0);
+});
+test("evidence strength ignores global size and follows matched reserve",()=>{
+  const huge={id:"meme-token",name:"Meme",market_cap:1e12,volume_24h:1e11,market_cap_change_24h:2,updated_at:"2026-12-11",top_3_coins_id:["a"]};
+  assert.ok(evidenceStrengthFor(huge,[])<=25);
+  const dust=[{attributes:{reserve_in_usd:"3.511"}}];
+  const thin=[{attributes:{reserve_in_usd:"20000"}}];
+  const deep=[{attributes:{reserve_in_usd:"2000000"}},{attributes:{reserve_in_usd:"2000000"}}];
+  assert.ok(evidenceStrengthFor(huge,dust)<=25);
+  assert.ok(evidenceStrengthFor(huge,thin)>evidenceStrengthFor(huge,dust));
+  assert.ok(evidenceStrengthFor(huge,deep)>evidenceStrengthFor(huge,thin));
+  assert.ok(evidenceStrengthFor(huge,deep)>=70);
+});
+test("dust matched pool stays global context, meaningful reserve is Solana matched",()=>{
+  const category={id:"meme-token",name:"Meme",market_cap:5e9,volume_24h:5e8,market_cap_change_24h:2,updated_at:"2026-12-11",top_3_coins_id:["a"]};
+  const mkPool=(reserve)=>({attributes:{name:"BONK / SOL",address:"bonkpool",reserve_in_usd:String(reserve),volume_usd:{h24:"1000"}},relationships:{base_token:{data:{id:"bonk"}}}});
+  const tokens={bonk:{attributes:{name:"Bonk",symbol:"BONK"}}};
+  assert.equal(rankCategories([category],10,[mkPool(500)],tokens)[0].tier,"Global context");
+  assert.equal(rankCategories([category],10,[mkPool(250000)],tokens)[0].tier,"Solana matched");
 });

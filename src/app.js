@@ -26,7 +26,7 @@ function renderCategories(){
   $("categories").innerHTML=rows.length?rows.map((item)=>`
     <div class="row"><div><strong>${esc(item.name)}</strong>
     <small class="${item.signal.startsWith("Composition")?"warn":item.market_cap_change_24h>=0?"pos":"neg"}">${esc(item.signal)}, ${pct(item.market_cap_change_24h)} market cap, turnover ${item.turnover==null?"n/a":(item.turnover*100).toFixed(2)+"%"}</small>
-    <small>Market cap USD ${money(item.market_cap)}, volume USD ${money(item.volume_24h)}, completeness ${item.completeness}/100, evidence ${item.evidenceStrength}/100</small>
+    <small>Market cap USD ${money(item.market_cap)}, volume USD ${money(item.volume_24h)}, completeness ${item.completeness}/100, Solana pool evidence ${item.evidenceStrength}/100 (from matched reserve and pool quality, not global category size)</small>
     <small>${esc(item.tier)}. Matched Solana pools ${item.matchedPools.length} (${item.sharedMatchedPools||0} shared, weighted), matched reserve USD ${money(item.matchedReserve)}, matched volume USD ${money(item.matchedVolume)}</small><small class="matched">${item.matchedPools.length?item.matchedPools.slice(0,3).map((p,i)=>esc(p.attributes?.name||"pool")+((item.matchedReasons?.[i]?.length)?" (keyword: "+esc(item.matchedReasons[i].join(", "))+")":"")).join(", "):"No matched pool in trending set"}</small><button class="secondary drill" data-category="${esc(item.id)}" data-name="${esc(item.name)}">Top coins</button>
     <small>Subscores momentum ${item.breakdown.momentum}, activity ${item.breakdown.activity}, scale ${item.breakdown.scale}${item.breakdown.anomalyPenalty?", anomaly penalty "+item.breakdown.anomalyPenalty:""}</small></div>
     <div class="bar" aria-label="Score ${item.score}"><i style="width:${item.score}%"></i></div><div class="score">${item.score}</div></div>`).join("")
@@ -78,7 +78,7 @@ async function load(){
   }).join(""):"<tr><td colspan='8'>Pool source unavailable. No substitute numbers are shown.</td></tr>";
   const b=state.breadth;
   $("breadth").innerHTML=b?`<div>${b.positive}/${b.count} non-stable Solana ecosystem coins positive in 24h, ${b.positive7d}/${b.count7d} positive in 7d.</div><div>Median 24h ${pct(b.medianChange24h)}, median 7d ${pct(b.medianChange7d)}, tracked volume USD ${money(b.volume24h)}.</div><div>Top mover ${esc(b.topMover.name)} ${pct(b.topMover.price_change_percentage_24h)}. Stablecoins excluded: ${b.excludedStablecoins}.</div>`:"CoinGecko Solana ecosystem source unavailable.";
-  $("insight").textContent=leader?`${leader.name} leads the Solana evidenced tracked set at ${leader.score}/100 with completeness ${leader.completeness}/100 and evidence strength ${leader.evidenceStrength}/100. ${leader.matchedPools.length} trending Solana pools match its keywords, with USD ${money(leader.matchedReserve)} matched reserve. Matching is context, not causal proof.`:"No clean category signal is available from the loaded sources.";
+  $("insight").textContent=leader?`${leader.name} leads the Solana evidenced tracked set at ${leader.score}/100 with completeness ${leader.completeness}/100 and Solana pool evidence strength ${leader.evidenceStrength}/100, driven by matched Solana pool reserve and pool quality, not global category size. ${leader.matchedPools.length} trending Solana pools match its keywords, with USD ${money(leader.matchedReserve)} matched reserve. Matching is context, not causal proof.`:"No clean category signal is available from the loaded sources.";
   const staleTimes=[catRes,coinRes,poolRes].filter(r=>r.stale).map(r=>r.cachedAt).sort(); $("recap").textContent=buildRecap(state.ranked,pools,staleTimes.length?fetchedAt+" (includes labelled cache from "+staleTimes[0]+")":fetchedAt,b);
   const sourceLine=(label,res,endpoint,count)=>`${label}: ${endpoint}, ${res.data?count+" records":"unavailable"}${res.stale?", labelled cache from "+res.cachedAt+" (age "+Math.max(0,Math.round((Date.now()-Date.parse(res.cachedAt))/60000))+" min)":""}${res.error?", error "+res.error:""}.`;
   $("evidence").innerHTML=[
@@ -86,7 +86,7 @@ async function load(){
     sourceLine("CoinGecko Solana ecosystem",coinRes,coinReq.url,Array.isArray(coinRes.data)?coinRes.data.length:0),
     sourceLine("Solana onchain pools",poolRes,poolReq.url,pools.length),
     `Data mode: ${dataModeLabel(apiMode())}. Fetched at ${fetchedAt}. Scores cap 24h change at plus or minus 15% and penalize moves beyond 20%.`,
-    "Pool to narrative matching uses pool and base token names. It does not prove causality.",
+    "Pool to narrative matching uses pool and base token names. Generic meme keywords only match the generic meme category; meme subcategories need a subcategory specific keyword. Solana matched requires at least USD 10,000 of weighted matched reserve. Evidence strength comes mainly from matched reserve and pool quality, not global market cap or volume. Matching does not prove causality.",
     "No wallet, trade, or transaction is requested."
   ].map(i=>`<li>${esc(i)}</li>`).join("");
   const failed=[catRes,coinRes,poolRes].filter(r=>!r.data).length;

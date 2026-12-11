@@ -16,16 +16,19 @@ Deadline: 15 December 2026 23:59 UTC, 16 December 2026 06:59 WIB.
 - [x] Attribution: Data powered by CoinGecko. On-chain data powered by GeckoTerminal in app, README, recap, and exports.
 - [x] Form text ready to copy in `docs/superteam-form.md`.
 
-- [x] Regenerated the 3 screenshots and 30 second demo video from the current build on 2026-12-11 with live Analyst data, public mode shown, no key or personal data in assets.
-- [ ] Public repo URL, live app URL, and public YouTube, Loom, or X video URL are still placeholders in docs/superteam-form.md until publish finishes.
+- [x] The 3 screenshots and 30 second demo video show Public mode with no key and no personal data. They do not show Analyst data; Analyst access was used only for the dated server side live check in examples/live-check-20261211.md.
+- [ ] Regenerate screenshots and demo video after the latest evidence and keybar UI changes, still in Public mode with no key, before submission.
+- [x] Public repo published: https://github.com/achdhaw/solana-narrative-radar
+- [x] GitHub Pages live app published: https://achdhaw.github.io/solana-narrative-radar/
+- [ ] Public YouTube, Loom, or X video URL is still a placeholder in docs/superteam-form.md. The entry has not been submitted yet.
 
 ## Parent publish steps, exact
 
-1. Create a new public GitHub repository for this folder only. Do not reuse the AI Agents repo.
-2. Upload every file in this folder, including `docs/assets/screenshot-*.png` and `docs/assets/demo-video.mp4`.
-3. Enable GitHub Pages: repository Settings, Pages, Deploy from a branch, branch `main`, folder `/ (root)`. Wait for the Pages URL, open it, and confirm live data loads.
-4. If Pages is unavailable, deploy the same folder to any static host with no build command and output directory `.`.
-5. Open the listing, click Submit or Edit Submission, paste the form text from `docs/superteam-form.md`, replace the three placeholders with the public repo URL, live app URL, and a public YouTube, Loom, or X video URL (upload docs/assets/demo-video.mp4 there first, a GitHub file link does not meet the listing rule), and submit once.
+1. Done: public GitHub repository https://github.com/achdhaw/solana-narrative-radar exists for this folder only. Do not reuse the AI Agents repo.
+2. Done: GitHub Pages live app https://achdhaw.github.io/solana-narrative-radar/ is published. Keep it in sync with this folder after every change and confirm live data loads.
+3. Regenerate screenshots and demo video in Public mode with no key after the latest evidence and keybar UI changes.
+4. Upload the regenerated demo video to YouTube, Loom, or X and replace the video placeholder in docs/superteam-form.md with that public link. A GitHub file link does not meet the listing rule.
+5. Open the listing, click Submit, paste the form text from `docs/superteam-form.md` with the repo URL, live app URL, and public video URL filled in, and submit once. The entry has not been submitted yet.
 6. Verify the listing shows Edit Submission and the profile submission count increased. Record the row in the Serah Terima Muse tab and sync the dashboard.
 
 ## Do not

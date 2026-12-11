@@ -5,8 +5,39 @@ export const RELEVANT = [
   "tokenized", "infrastructure", "oracle", "yield"
 ];
 
+// Generic meme keywords only ever match the generic meme category (and the
+// Solana meme category). A meme subcategory such as Chinese Meme or Desci
+// Meme must match a keyword specific to that subcategory, listed below, so a
+// generic meme pool can never create Solana evidence for every subcategory.
+const MEME_GENERIC_KEYWORDS = ["meme", "doge", "pepe", "bonk", "wif", "popcat", "cat", "dog", "frog", "inu", "trump", "ai16z"];
+const MEME_SUBCATEGORY_KEYWORDS = [
+  [/chinese|china/i, ["chinese", "china", "panda", "dragon"]],
+  [/desci|decentralized.science/i, ["desci", "science", "bio", "lab", "research", "cure", "dna"]],
+  [/commodit/i, ["commodity", "commodities", "gold", "silver", "oil", "wheat", "copper", "coffee"]],
+  [/country/i, ["country", "usa", "america", "india", "japan", "korea", "brazil", "france", "germany", "italy", "spain", "canada", "mexico", "turkey", "indonesia"]],
+  [/political|politic|election/i, ["trump", "biden", "maga", "election", "president", "political"]],
+  [/animal|pet/i, ["cat", "dog", "frog", "popcat", "bonk", "wif", "doge", "inu", "panda"]],
+  [/celebrity|famous/i, ["celebrity", "star", "famous"]],
+  [/sports?/i, ["sport", "sports", "football", "soccer", "basketball"]],
+  [/anime/i, ["anime", "manga", "kawaii"]],
+  [/food/i, ["food", "pizza", "burger", "sushi", "ramen"]]
+];
+const MEME_GENERIC_TOKENS = new Set(["meme", "memes", "token", "tokens", "coin", "coins", "solana", "themed", "theme"]);
+export function isMemeSubcategory(category) {
+  const tokens = `${category?.id || ""} ${category?.name || ""}`.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  return tokens.includes("meme") && tokens.some((token) => !MEME_GENERIC_TOKENS.has(token));
+}
+function memeKeywordsFor(category) {
+  if (!isMemeSubcategory(category)) return MEME_GENERIC_KEYWORDS;
+  const label = `${category?.id || ""} ${category?.name || ""}`;
+  const specific = MEME_SUBCATEGORY_KEYWORDS.filter(([pattern]) => pattern.test(label)).flatMap(([, words]) => words);
+  if (specific.length) return specific;
+  // Unknown subcategory: only the qualifier words themselves count, never
+  // the generic meme keywords.
+  return label.toLowerCase().split(/[^a-z0-9]+/).filter((token) => token && !MEME_GENERIC_TOKENS.has(token));
+}
+
 const NARRATIVE_KEYWORDS = [
-  [/meme/i, ["meme", "doge", "pepe", "bonk", "wif", "popcat", "cat", "dog", "frog", "inu", "trump", "ai16z"]],
   [/artificial|ai/i, ["ai", "agent", "gpt", "neural", "compute", "render", "gpu"]],
   [/depin/i, ["depin", "helium", "hivemapper", "iot", "wireless", "sensor"]],
   [/gaming/i, ["game", "gaming", "play", "quest", "metaverse"]],
@@ -72,17 +103,41 @@ export function completenessFor(category) {
   const present = fields.filter((v) => v !== null && v !== undefined && v !== "" && (typeof v === "string" || Array.isArray(v) || Number.isFinite(num(v)))).length;
   return Math.round((present / fields.length) * 100);
 }
-export function evidenceStrengthFor(category, matchedPools = []) {
+// Evidence strength measures Solana pool evidence, not category size. It is
+// driven by matched Solana pool reserve (log scale, shared pools weighted by
+// the caller through options.matchedReserve and options.poolReserves) and by
+// the number and quality of matched pools. Global market cap and volume size
+// add nothing, so a huge global category with no strong Solana pool stays
+// low. A small data sanity part rewards a complete, non-anomalous category
+// record, and a Solana native category gets a modest base because the
+// category itself is Solana specific. Composition anomalies are penalized.
+export const MIN_MATCHED_RESERVE_USD = 10000;
+export function evidenceStrengthFor(category, matchedPools = [], options = {}) {
+  const pools = Array.isArray(matchedPools) ? matchedPools : [];
+  const poolReserves = Array.isArray(options.poolReserves)
+    ? options.poolReserves.map((value) => Number(value) || 0)
+    : pools.map((pool) => Number(pool?.attributes?.reserve_in_usd) || 0);
+  const matchedReserve = Number.isFinite(Number(options.matchedReserve))
+    ? Number(options.matchedReserve)
+    : poolReserves.reduce((sum, value) => sum + value, 0);
+  const reserveScore = matchedReserve > 1000
+    ? Math.min(1, (Math.log10(matchedReserve) - 3) / 4) * 55
+    : 0;
+  const qualityScore = Math.min(25, poolReserves.reduce((sum, reserve) => {
+    if (reserve >= 50000) return sum + 8;
+    if (reserve >= MIN_MATCHED_RESERVE_USD) return sum + 4;
+    if (reserve > 0) return sum + 1;
+    return sum;
+  }, 0));
   const change = num(category?.market_cap_change_24h);
-  let score = 30;
-  if (Number.isFinite(change) && Math.abs(change) <= 20) score += 25;
-  if (num(category?.market_cap) > 1e9) score += 15;
-  if (num(category?.volume_24h) > 1e8) score += 15;
-  if (matchedPools.length) score += Math.min(15, matchedPools.length * 5);
-  if (Math.abs(change) > 20) score -= 30;
-  return Math.max(0, Math.min(100, score));
+  const sanityScore = (Number.isFinite(change) && Math.abs(change) <= 20 ? 10 : 0)
+    + (completenessFor(category) / 100) * 10;
+  const nativeScore = /solana/i.test(`${category?.id || ""} ${category?.name || ""}`) ? 10 : 0;
+  const anomalyPenalty = Number.isFinite(change) && Math.abs(change) > 20 ? 25 : 0;
+  const score = reserveScore + qualityScore + sanityScore + nativeScore - anomalyPenalty;
+  return Math.round(Math.max(0, Math.min(100, score)));
 }
-export function confidenceFor(category, matchedPools = []) { return evidenceStrengthFor(category, matchedPools); }
+export function confidenceFor(category, matchedPools = [], options = {}) { return evidenceStrengthFor(category, matchedPools, options); }
 
 function poolText(pool, tokenById = {}) {
   const parts = String(pool?.attributes?.name || "").split("/").map((x) => x.trim());
@@ -98,9 +153,15 @@ function keywordMatches(text, keyword) {
   return new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`).test(text.name);
 }
 
-export function matchPoolsToCategory(category, pools, tokenById = {}) {
+function keywordsFor(category) {
   const label = `${category?.id || ""} ${category?.name || ""}`;
   const keywords = NARRATIVE_KEYWORDS.filter(([pattern]) => pattern.test(label)).flatMap(([, words]) => words);
+  if (/meme/i.test(label)) keywords.push(...memeKeywordsFor(category));
+  return [...new Set(keywords)];
+}
+
+export function matchPoolsToCategory(category, pools, tokenById = {}) {
+  const keywords = keywordsFor(category);
   if (!keywords.length) return [];
   return pools.filter((pool) => poolText(pool, tokenById).some((text) => {
     if (["sol", "usdc", "usdt"].includes(text.symbol)) return false;
@@ -109,8 +170,7 @@ export function matchPoolsToCategory(category, pools, tokenById = {}) {
 }
 
 export function matchReasonsFor(category, pool, tokenById = {}) {
-  const label = `${category?.id || ""} ${category?.name || ""}`;
-  const keywords = NARRATIVE_KEYWORDS.filter(([pattern]) => pattern.test(label)).flatMap(([, words]) => words);
+  const keywords = keywordsFor(category);
   const texts = poolText(pool, tokenById).filter((text) => !["sol", "usdc", "usdt"].includes(text.symbol));
   return [...new Set(keywords.filter((word) => texts.some((text) => keywordMatches(text, word))))];
 }
@@ -137,7 +197,7 @@ export function rankCategories(categories, limit = 12, pools = [], tokenById = {
         confidence: evidenceStrengthFor(category, matchedPools),
         evidenceStrength: evidenceStrengthFor(category, matchedPools),
         completeness: completenessFor(category),
-        tier: /solana/i.test(`${category.id} ${category.name}`) ? "Solana native" : (matchedPools.length ? "Solana matched" : "Global context"),
+        tier: /solana/i.test(`${category.id} ${category.name}`) ? "Solana native" : (matchedPools.length && matchedReserve >= MIN_MATCHED_RESERVE_USD ? "Solana matched" : "Global context"),
         family: /solana/i.test(`${category.id} ${category.name}`) ? category.id : /tokenized|rwa|real.world|etf|etp|rstock/i.test(`${category.id} ${category.name}`) ? "tokenized-assets" : /artificial|ai.agent|\bai\b/i.test(`${category.id} ${category.name}`) ? "ai" : /defi|decentralized.finance/i.test(`${category.id} ${category.name}`) ? "defi" : category.id
       };
     })
@@ -147,7 +207,12 @@ export function rankCategories(categories, limit = 12, pools = [], tokenById = {
       const shared = category.matchedPools.filter((pool) => (usage.get((pool.attributes?.address || pool.id || pool.attributes?.name || pool)) || 0) > 1).length;
       const weightedReserve = category.matchedPools.reduce((sum, pool) => sum + (Number(pool.attributes?.reserve_in_usd) || 0) / (usage.get((pool.attributes?.address || pool.id || pool.attributes?.name || pool)) || 1), 0);
       const weightedVolume = category.matchedPools.reduce((sum, pool) => sum + (Number(pool.attributes?.volume_usd?.h24) || 0) / (usage.get((pool.attributes?.address || pool.id || pool.attributes?.name || pool)) || 1), 0);
-      return { ...category, sharedMatchedPools: shared, matchedReserve: weightedReserve, matchedVolume: weightedVolume };
+      const poolReserves = category.matchedPools.map((pool) => (Number(pool.attributes?.reserve_in_usd) || 0) / (usage.get((pool.attributes?.address || pool.id || pool.attributes?.name || pool)) || 1));
+      const evidenceStrength = evidenceStrengthFor(category, category.matchedPools, { matchedReserve: weightedReserve, poolReserves });
+      // A dust pool is context only. Solana matched requires at least
+      // MIN_MATCHED_RESERVE_USD of weighted matched reserve.
+      const tier = /solana/i.test(`${category.id} ${category.name}`) ? "Solana native" : (category.matchedPools.length && weightedReserve >= MIN_MATCHED_RESERVE_USD ? "Solana matched" : "Global context");
+      return { ...category, sharedMatchedPools: shared, matchedReserve: weightedReserve, matchedVolume: weightedVolume, evidenceStrength, confidence: evidenceStrength, tier };
     })
     .filter((category) => category.score !== null)
     .sort((a, b) => {
@@ -209,7 +274,7 @@ export function buildRecap(ranked, pools, fetchedAt, breadth = null) {
   const summary = summarizePools(pools);
   const lines = [
     `Solana narrative radar, ${fetchedAt}`,
-    leader ? `Solana evidenced leader: ${leader.name} (${leader.tier}), score ${leader.score}/100, completeness ${leader.completeness}/100, evidence strength ${leader.evidenceStrength}/100, market cap change ${Number(leader.market_cap_change_24h).toFixed(2)}% in 24h, matched Solana pools ${leader.matchedPools?.length || 0}.` : "Solana evidenced leader: unavailable in the tracked set.",
+    leader ? `Solana evidenced leader: ${leader.name} (${leader.tier}), score ${leader.score}/100, completeness ${leader.completeness}/100, Solana pool evidence strength ${leader.evidenceStrength}/100, market cap change ${Number(leader.market_cap_change_24h).toFixed(2)}% in 24h, matched Solana pools ${leader.matchedPools?.length || 0}.` : "Solana evidenced leader: unavailable in the tracked set.",
     globalLeader ? `Global context leader, not Solana evidence: ${globalLeader.name}, score ${globalLeader.score}/100, matched Solana pools ${globalLeader.matchedPools?.length || 0}.` : "Global context leader: unavailable.",
     laggard ? `Weakest tracked narrative: ${laggard.name}, ${Number(laggard.market_cap_change_24h).toFixed(2)}% in 24h.` : "Weakest narrative: unavailable.",
     breadth ? `Solana ecosystem breadth excluding stablecoins: ${breadth.positive}/${breadth.count} tracked coins positive in 24h, median ${breadth.medianChange24h.toFixed(2)}%, 7d median ${breadth.medianChange7d == null ? "n/a" : breadth.medianChange7d.toFixed(2) + "%"}.` : "Solana ecosystem breadth: unavailable.",

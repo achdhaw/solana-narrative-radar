@@ -6,7 +6,7 @@
 <header><div><p class="eyebrow">Long Tail Analytics track</p><h1>Solana Narrative Radar</h1>
 <p class="sub">Which narratives are gaining attention, which are cooling, and what live Solana pool activity actually matches the story?</p></div>
 <button id="refresh">Refresh live data</button></header>
-<section class="keybar"><label>CoinGecko Pro API key, optional<input id="apiKey" type="password" autocomplete="off" placeholder="Leave empty for public mode"></label><button id="applyKey" class="secondary">Use Pro endpoints</button><button id="clearKey" class="secondary">Clear key</button><span id="keyStatus">Public mode, no key</span><small>A key you paste here stays in tab memory only. It is sent only to CoinGecko as a header, never stored, exported, or put in a URL. Never paste a key you do not own.</small></section>
+<details class="keybar"><summary>Optional CoinGecko Pro API key. <span id="keyStatus">Public mode, no key</span></summary><div class="keybar-body"><label>CoinGecko Pro API key, optional<input id="apiKey" type="password" autocomplete="off" placeholder="Leave empty for public mode"></label><button id="applyKey" class="secondary">Use Pro endpoints</button><button id="clearKey" class="secondary">Clear key</button><small>A key you paste here stays in tab memory only. It is sent only to CoinGecko as a header, never stored, exported, or put in a URL. Never paste a key you do not own.</small></div></details>
 <main>
 <section class="status" aria-live="polite">
 <div><span>Source status</span><strong id="status">Loading CoinGecko and GeckoTerminal</strong></div>
@@ -27,7 +27,7 @@
 <div class="tablewrap"><table><thead><tr><th>Pool</th><th>DEX</th><th>Reserve USD</th><th>Volume 24h USD</th><th>Turnover</th><th>Change 24h</th><th>Age</th><th>Risk flags</th></tr></thead>
 <tbody id="pools"></tbody></table></div></article>
 <article class="card"><div class="cardhead"><h2>Evidence ledger</h2><span>Traceable</span></div><ul id="evidence"></ul>
-<h3>Method in one minute</h3><p class="muted">Category momentum is capped at plus or minus 15% before scoring. Moves beyond 20% are penalized and labelled as possible composition changes. Pool matching is keyword based on pool and base token names, so it is context, not proof that a narrative caused pool activity.</p></article>
+<h3>Method in one minute</h3><p class="muted">Category momentum is capped at plus or minus 15% before scoring. Moves beyond 20% are penalized and labelled as possible composition changes. Pool matching is keyword based on pool and base token names, so it is context, not proof that a narrative caused pool activity. Generic meme keywords only match the generic meme category; meme subcategories need a subcategory specific keyword. Solana matched requires at least USD 10,000 of weighted matched reserve. Solana pool evidence strength comes mainly from matched reserve and the number and quality of matched pools, not from global market cap or volume, so a large global category with no strong Solana pool scores low.</p></article>
 </section></main>
 <footer>Data powered by <a href="https://www.coingecko.com/en/api" target="_blank" rel="noreferrer">CoinGecko</a>. On-chain data powered by <a href="https://www.geckoterminal.com" target="_blank" rel="noreferrer">GeckoTerminal</a>. Solana pool data is read only. Research only, not financial advice. No wallet, trade, or transaction is requested.</footer>
 <script type="module" src="src/app.js"></script></body></html>

@@ -537,7 +537,7 @@ export function rankStability(categories, topN = 10) {
   return { count: scored.length, topN: Math.min(topN, scored.length), baseWeights: { ...DEFAULT_WEIGHTS }, variants };
 }
 
-export function buildRecap(ranked, pools, fetchedAt, breadth = null, delta = null, history = null) {
+export function buildRecap(ranked, pools, fetchedAt, breadth = null, delta = null, history = null, historicalValidation = null) {
   const clean = ranked.filter((item) => !item.signal.startsWith("Composition"));
   const leader = clean.find((item) => item.tier !== "Global context") || null;
   const globalLeader = clean.find((item) => item.tier === "Global context") || null;
@@ -552,6 +552,7 @@ export function buildRecap(ranked, pools, fetchedAt, breadth = null, delta = nul
     breadth ? `Solana ecosystem breadth excluding stablecoins: ${breadth.positive}/${breadth.count} tracked coins positive in 24h, median ${breadth.medianChange24h.toFixed(2)}%, 7d median ${breadth.medianChange7d == null ? "n/a" : breadth.medianChange7d.toFixed(2) + "%"}.` : "Solana ecosystem breadth: unavailable.",
     pool ? `Top trending Solana pool: ${String(pool.name || "Unnamed pool").replace(/\s+/g, " ")}, reserve USD ${Number(pool.reserve_in_usd || 0).toLocaleString("en-US", {maximumFractionDigits: 0})}, 24h volume USD ${Number(pool.volume_usd?.h24 || 0).toLocaleString("en-US", {maximumFractionDigits: 0})}. Tracked pool reserve USD ${summary.reserve.toLocaleString("en-US", {maximumFractionDigits: 0})} across ${summary.count} sampled pools.` : "Trending pool: unavailable.",
     delta ? `Rotation since previous snapshot ${delta.previousFetchedAt}: ${delta.comparedCount} categories compared, largest score moves ${delta.movers.map((m) => `${m.id} ${m.scoreDelta >= 0 ? "+" : ""}${m.scoreDelta}`).join(", ") || "none"}.` : "Rotation delta: no previous snapshot at least 5 minutes old in this browser yet.",
+    ...(historicalValidation ? [historicalValidationLine(historicalValidation)] : []),
     ...(history ? [`Rotation history in this browser: ${history.snapshots} stored snapshot(s) since ${history.oldestFetchedAt}, entrants since previous snapshot ${history.entrants.length}, exits ${history.exits.length}. Browser local only, not a CoinGecko historical series.`] : []),
     "Data powered by CoinGecko. On-chain data powered by GeckoTerminal. Research only, not financial advice."
   ];
@@ -563,4 +564,99 @@ export function rankedToCsv(ranked) {
   const rows = [["name","tier","signal","score","completeness","evidence_strength","momentum","activity","scale","anomaly_penalty","market_cap_change_24h_pct","turnover","market_cap_usd","volume_24h_usd","matched_pools","identity_matched_pools","member_identity_matched_pools","shared_matched_pools","matched_pool_names","matched_match_types","matched_mints","matched_reserve_weighted_usd","matched_volume_weighted_usd","prev_score","score_delta","prev_rank","rank_delta","snapshot_at","fetched_at","attribution"]];
   for (const item of ranked) rows.push([item.name,item.tier,item.signal,item.score,item.completeness,item.evidenceStrength,item.breakdown?.momentum,item.breakdown?.activity,item.breakdown?.scale,item.breakdown?.anomalyPenalty,item.market_cap_change_24h,item.turnover,item.market_cap,item.volume_24h,item.matchedPools?.length || 0,item.identityMatchedPools || 0,item.memberIdentityMatchedPools || 0,item.sharedMatchedPools || 0,(item.matchedPools||[]).map(p=>p.attributes?.name).join("; "),(item.matchedDetails||[]).map(d=>d.matchType).join("; "),(item.matchedDetails||[]).map(d=>d.mint||"").join("; "),item.matchedReserve || 0,item.matchedVolume || 0,item.delta?.prevScore ?? "",item.delta?.scoreDelta ?? "",item.delta?.prevRank ?? "",item.delta?.rankDelta ?? "",item.snapshotAt || "",item.fetchedAt || "","Data powered by CoinGecko. On-chain data powered by GeckoTerminal."]);
   return rows.map((row) => row.map(esc).join(",")).join("\n");
+}
+
+// Limited historical validation over stored snapshots. This is descriptive
+// only: it measures rank persistence and whether evidence strength at time t
+// was associated with the score change to the next snapshot in this sample.
+// It is not a backtest of returns, not causal proof, and not a forecast.
+// With fewer than 3 snapshots, a span under 1 hour, or fewer than 8 lagged
+// category observations, the verdict stays insufficient history and the
+// lagged correlation is null instead of a noisy number.
+function pearson(pairs) {
+  if (pairs.length < 8) return null;
+  const meanX = pairs.reduce((s, p) => s + p[0], 0) / pairs.length;
+  const meanY = pairs.reduce((s, p) => s + p[1], 0) / pairs.length;
+  const cov = pairs.reduce((s, p) => s + (p[0] - meanX) * (p[1] - meanY), 0);
+  const varX = pairs.reduce((s, p) => s + (p[0] - meanX) ** 2, 0);
+  const varY = pairs.reduce((s, p) => s + (p[1] - meanY) ** 2, 0);
+  if (varX <= 0 || varY <= 0) return null;
+  return Math.round((cov / Math.sqrt(varX * varY)) * 1000) / 1000;
+}
+export function historicalRotationValidation(snapshots, topN = 10) {
+  const byTime = new Map();
+  for (const snap of Array.isArray(snapshots) ? snapshots : []) {
+    const at = Date.parse(snap?.fetchedAt);
+    if (!Number.isFinite(at) || !Array.isArray(snap.items) || !snap.items.length) continue;
+    const items = snap.items.filter((i) => i && typeof i.id === "string" && Number.isFinite(i.score) && Number.isFinite(i.rank));
+    if (items.length) byTime.set(at, { fetchedAt: new Date(at).toISOString(), at, items });
+  }
+  const series = [...byTime.values()].sort((a, b) => a.at - b.at);
+  const limits = [
+    "Snapshots are browser local and capped at 12 with 7 day pruning, so the window is short and visitor dependent.",
+    "Category scores are global CoinGecko context, so score persistence is not Solana return evidence.",
+    "Lagged association is descriptive in this sample only, with no significance test and no causal claim.",
+    "Trending pool matching is biased to pools that are already active, and keyword matches can misclassify."
+  ];
+  if (series.length < 2) {
+    return { snapshots: series.length, spanHours: 0, pairs: [], meanSpearman: null, meanTopOverlap: null, topN, lagged: { observations: 0, evidenceVsNextScoreDelta: null, scoreVsNextScoreDelta: null }, verdict: "insufficient history", limits };
+  }
+  const pairs = [];
+  const evidenceLagged = [];
+  const scoreLagged = [];
+  for (let i = 1; i < series.length; i++) {
+    const prev = series[i - 1];
+    const next = series[i];
+    const prevById = new Map(prev.items.map((item) => [item.id, item]));
+    const nextById = new Map(next.items.map((item) => [item.id, item]));
+    const common = [...prevById.keys()].filter((id) => nextById.has(id));
+    const rankPrev = new Map(prev.items.map((item) => [item.id, item.rank]));
+    const rankNext = new Map(next.items.map((item) => [item.id, item.rank]));
+    const prevTop = new Set(prev.items.filter((item) => item.rank <= topN).map((item) => item.id));
+    const nextTop = new Set(next.items.filter((item) => item.rank <= topN).map((item) => item.id));
+    const deltas = common.map((id) => nextById.get(id).score - prevById.get(id).score);
+    for (const id of common) {
+      const before = prevById.get(id);
+      const delta = nextById.get(id).score - before.score;
+      if (Number.isFinite(before.evidenceStrength)) evidenceLagged.push([before.evidenceStrength, delta]);
+      scoreLagged.push([before.score, delta]);
+    }
+    pairs.push({
+      from: prev.fetchedAt,
+      to: next.fetchedAt,
+      gapHours: Math.round(((next.at - prev.at) / 3600000) * 100) / 100,
+      common: common.length,
+      entrants: [...nextById.keys()].filter((id) => !prevById.has(id)).length,
+      exits: [...prevById.keys()].filter((id) => !nextById.has(id)).length,
+      spearman: spearman(rankPrev, rankNext),
+      topOverlap: [...prevTop].filter((id) => nextTop.has(id)).length,
+      meanAbsScoreDelta: deltas.length ? Math.round((deltas.reduce((s, d) => s + Math.abs(d), 0) / deltas.length) * 100) / 100 : null
+    });
+  }
+  const spanHours = Math.round(((series.at(-1).at - series[0].at) / 3600000) * 100) / 100;
+  const spearmans = pairs.map((p) => p.spearman).filter(Number.isFinite);
+  const sufficient = series.length >= 3 && spanHours >= 1;
+  return {
+    snapshots: series.length,
+    spanHours,
+    pairs,
+    meanSpearman: spearmans.length ? Math.round((spearmans.reduce((a, b) => a + b, 0) / spearmans.length) * 1000) / 1000 : null,
+    meanTopOverlap: Math.round((pairs.reduce((s, p) => s + p.topOverlap, 0) / pairs.length) * 100) / 100,
+    topN,
+    lagged: {
+      observations: evidenceLagged.length,
+      evidenceVsNextScoreDelta: sufficient ? pearson(evidenceLagged) : null,
+      scoreVsNextScoreDelta: sufficient ? pearson(scoreLagged) : null
+    },
+    verdict: sufficient ? "limited descriptive history, not predictive proof" : "insufficient history",
+    limits
+  };
+}
+export function historicalValidationLine(validation) {
+  if (!validation) return "Historical validation: unavailable.";
+  if (validation.verdict === "insufficient history") {
+    return `Historical validation: insufficient history (${validation.snapshots} snapshot(s), span ${validation.spanHours}h). At least 3 snapshots spanning 1 hour are required before any lagged association is reported. No predictive claim is made.`;
+  }
+  const lag = validation.lagged.evidenceVsNextScoreDelta;
+  return `Historical validation, limited descriptive only: ${validation.snapshots} snapshots over ${validation.spanHours}h, mean rank Spearman ${validation.meanSpearman ?? "n/a"}, mean top ${validation.topN} overlap ${validation.meanTopOverlap}/${validation.topN}, evidence strength versus next score change correlation ${lag ?? "n/a"} over ${validation.lagged.observations} category observations. Association in this short browser local sample is not causal proof and not a forecast.`;
 }

@@ -76,13 +76,17 @@ Validation:
 Product and submission:
 36. Static site, no build, no embedded key, visitor Pro key in tab memory
     only; all new features keep that contract.
-37. UI changes (pool quality column, history line) make old screenshots
-    stale; regenerate locally in public mode before publish.
-38. Demo video predates two UI rounds now; script updated, video itself is
-    a parent publish step because the public link lives on Superteam.
+37. Screenshots were regenerated from the current build in Public mode on
+    2026-12-11, data fetched 2026-12-11T08:54:49.053Z, and published with
+    the repo (commit f282119, GitHub Pages live verified 2026-12-11).
+38. Final UI demo video is built locally at docs/assets/demo-video-final.mp4,
+    112.2 seconds, from the regenerated screenshots. Uploading it and updating
+    the Superteam demo field remain open. The current video link stays on
+    Superteam until a replacement is verified.
 39. No profit, forecast, or causal claims added anywhere.
-40. Deadline 16 December 2026 06:59 WIB leaves room for one publish plus
-    verification, so changes stay local and testable in one batch.
+40. Deadline 16 December 2026 06:59 WIB. Any further change ships as one
+    tested batch: local tests, publish, Pages and live verification, then
+    Edit Submission only if a form field changed.
 
 ## Implemented this round
 
@@ -95,3 +99,9 @@ Product and submission:
 - Rotation history: up to 12 browser snapshots, entrants, exits, top 10
   persistence, recap and export fields.
 - Method self checks expanded from 7 to 11.
+- Historical rotation validation (local batch, 2026-12-11 evening, not yet
+  published): rank persistence, top 10 overlap, and lagged evidence strength
+  versus next score change over browser snapshots, reported only after
+  3 snapshots span 1 hour with at least 8 category observations, otherwise
+  insufficient history. Descriptive only, no significance test, no causal
+  or predictive claim. DOM contract smoke test and CI steps added with it.

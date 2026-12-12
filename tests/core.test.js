@@ -342,8 +342,8 @@ test("validateRanked expanded checks catch double counted reserve",()=>{
   const pool={attributes:{name:"BONK / SOL",address:"p",reserve_in_usd:"250000",volume_usd:{h24:"1000"}},relationships:{base_token:{data:{id:"bonk"}}}};
   const tokens={bonk:{attributes:{name:"Bonk",symbol:"BONK",address:"mintbonk",coingecko_coin_id:"bonk"}}};
   const ranked=rankCategories([category],10,[pool],tokens);
-  assert.equal(validateRanked(ranked).total,11);
-  assert.equal(validateRanked(ranked).passed,11);
+  assert.equal(validateRanked(ranked).total,13);
+  assert.equal(validateRanked(ranked).passed,13);
   const bad=validateRanked([{...ranked[0],matchedReserve:999999}]);
   assert.equal(bad.checks.find((c)=>c.name==="weighted reserve never exceeds unweighted").pass,false);
 });

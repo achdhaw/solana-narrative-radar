@@ -6,6 +6,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { validateRanked } from "../src/core.js";
 
 const read = (rel) => readFileSync(new URL("../" + rel, import.meta.url), "utf8");
 const docs = {
@@ -41,4 +42,20 @@ test("docs contain no long dash", () => {
   for (const [name, text] of Object.entries(docs)) {
     assert.ok(!text.includes("\u2014"), name);
   }
+});
+
+test("stated unit test count matches the test files", () => {
+  const files = ["accessibility", "api", "core", "docs-guard", "robustness", "validation"];
+  const counted = files.reduce((sum, name) =>
+    sum + (read("tests/" + name + ".test.js").match(/^test\(/gm) || []).length, 0);
+  for (const [name, text] of Object.entries(docs)) {
+    assert.match(text, new RegExp(counted + " (unit )?tests"), name + " states " + counted);
+  }
+});
+
+test("stated method self check count matches validateRanked", () => {
+  const total = validateRanked([]).total;
+  assert.match(docs["README.md"], new RegExp("\\(" + total + " self checks\\)"));
+  assert.match(docs["docs/superteam-form.md"], new RegExp(total + " method self checks"));
+  assert.match(read("docs/demo-script.md"), new RegExp(total + " method self checks"));
 });

@@ -1,10 +1,10 @@
-# Historical validation example output, Solana Narrative Radar, generated locally 2026-12-11
+# Historical validation example output, Solana Narrative Radar, generated locally 2026-12-11, regenerated 2026-12-12
 
 Command: `node examples/historical-validation.mjs`. CI runs the same command so this output cannot silently drift from the code. The fixture is illustrative and labelled as such in the output. It is not live data and not a result for any real category or pool.
 
 ```text
 Illustrative fixture only, not CoinGecko data and not a market result.
-Historical validation, limited descriptive only: 6 snapshots over 10h, mean rank Spearman 0.947, mean top 10 overlap 10/10, evidence strength versus next score change correlation 0.662 over 60 category observations. Association in this short browser local sample is not causal proof and not a forecast.
+Historical validation, limited descriptive only: 6 snapshots over 10h, mean rank Spearman 0.947, mean top 10 overlap 10/10, evidence strength versus next score change correlation 0.662 over 60 category observations across 12 distinct categories. Association in this short browser local sample is not causal proof and not a forecast.
 {
   "snapshots": 6,
   "spanHours": 10,
@@ -70,6 +70,7 @@ Historical validation, limited descriptive only: 6 snapshots over 10h, mean rank
   "topN": 10,
   "lagged": {
     "observations": 60,
+    "distinctCategories": 12,
     "evidenceVsNextScoreDelta": 0.662,
     "scoreVsNextScoreDelta": 0.629
   },

@@ -105,3 +105,53 @@ Product and submission:
   3 snapshots span 1 hour with at least 8 category observations, otherwise
   insufficient history. Descriptive only, no significance test, no causal
   or predictive claim. DOM contract smoke test and CI steps added with it.
+
+## Robustness round 2026-12-12
+
+Probing the published build with malformed and adversarial input found
+defects the earlier rounds had stated as intent but not fully enforced.
+Each one is fixed in code and pinned by a regression test in
+`tests/robustness.test.js`, 78 unit tests total, method self checks
+expanded from 11 to 13.
+
+- Analysis 5 above said SOL and stablecoin base tokens must stay excluded,
+  but only SOL, USDC, and USDT were. A PYUSD base pool matched Payment
+  Solutions through the keyword usd and through identity, and a wrapped
+  SOL pool matched Solana Ecosystem. The exclusion now covers wrapped SOL
+  and the same stablecoin symbol list breadth exclusion uses, by keyword
+  and by identity, and the payment keywords usd and stable are removed.
+- Duplicate pool records and duplicate category ids counted more than
+  once in matched pool counts. Ranking now keeps the first occurrence of
+  each, and a self check pins one pool record per category.
+- Negative reserve, volume, buy, sell, trader, and fdv values produced
+  negative matched evidence, negative turnover, and buy shares outside
+  0 to 1. Malformed values now count as zero or null, never subtract.
+- Stored snapshots are untrusted on the next visit, but scores of 999,
+  rank 0, and duplicate ids or ranks passed validation, and historical
+  validation accepted future dated snapshots. Snapshot validation now
+  enforces the 0 to 100 scale, positive integer ranks, and unique ids and
+  ranks, and the live app passes a clock so future or older than 7 day
+  snapshots drop before any association is reported.
+- Historical validation breadth could be faked by repetition: 4 categories
+  over 2 snapshot pairs produced 8 observations and a sufficient verdict.
+  It now also requires at least 8 distinct categories, and reports the
+  distinct count next to the observation count.
+- Spearman rank correlation used the classic d squared formula, which
+  overstates correlation when stored ranks tie. It is now the Pearson
+  correlation of the rank values, identical when ranks are untied.
+- CSV export prefixed negative numbers with a quote, turning them into
+  text, while a formula after leading spaces or a tab passed through.
+  Numbers now export as numbers and whitespace prefixed formulas are
+  neutralized.
+- The app could let a slower earlier load overwrite a newer one, trusted
+  cached payloads without the shape check fresh payloads get, and would
+  throw if a pool payload carried a non array included field. Loads are
+  sequence guarded, cache passes the same validation, and included is
+  only read when it is an array.
+- The docs guard now counts the test files and reads the self check total
+  from the code, so a stated count in README, checklist, form, or demo
+  script cannot silently go stale again.
+
+Limits unchanged: this round hardens method integrity, it does not add
+live data, a live interaction video, or independent user testing, and it
+makes no predictive claim.

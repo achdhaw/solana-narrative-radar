@@ -46,7 +46,7 @@ const NARRATIVE_KEYWORDS = [
   [/decentralized.exchange|dex/i, ["swap", "dex", "amm", "raydium", "orca", "jupiter", "jup"]],
   [/lending|yield/i, ["lend", "yield", "vault", "kamino", "marginfi"]],
   [/perpetual/i, ["perp", "perpetual", "drift", "futures"]],
-  [/payment/i, ["pay", "payment", "usd", "stable"]],
+  [/payment/i, ["pay", "payment"]],
   [/oracle/i, ["oracle", "pyth", "switchboard"]],
   [/infrastructure/i, ["infra", "rpc", "node", "bridge", "wormhole"]],
   [/defi|decentralized.finance/i, ["defi", "swap", "lend", "yield", "vault", "perp"]],
@@ -117,11 +117,12 @@ export function completenessFor(category) {
 export const MIN_MATCHED_RESERVE_USD = 10000;
 export function evidenceStrengthFor(category, matchedPools = [], options = {}) {
   const pools = Array.isArray(matchedPools) ? matchedPools : [];
+  const nonNeg = (value) => Number.isFinite(Number(value)) && Number(value) > 0 ? Number(value) : 0;
   const poolReserves = Array.isArray(options.poolReserves)
-    ? options.poolReserves.map((value) => Number(value) || 0)
-    : pools.map((pool) => Number(pool?.attributes?.reserve_in_usd) || 0);
+    ? options.poolReserves.map(nonNeg)
+    : pools.map((pool) => nonNeg(pool?.attributes?.reserve_in_usd));
   const matchedReserve = Number.isFinite(Number(options.matchedReserve))
-    ? Number(options.matchedReserve)
+    ? nonNeg(options.matchedReserve)
     : poolReserves.reduce((sum, value) => sum + value, 0);
   const reserveScore = matchedReserve > 1000
     ? Math.min(1, (Math.log10(matchedReserve) - 3) / 4) * 55
@@ -158,9 +159,20 @@ function poolText(pool, tokenById = {}) {
 // keywords. This only covers a category top 3 coins, so it is sparse by
 // design and never replaces the keyword fallback. It is labelled
 // separately everywhere so a reader can tell identity evidence from
-// keyword context. SOL and major stablecoin base tokens never match, so a
-// SOL base pool cannot create evidence through the solana coin id.
-const NEVER_MATCH_SYMBOLS = new Set(["sol", "usdc", "usdt"]);
+// keyword context. SOL, wrapped SOL, and stablecoin base tokens never
+// match, by keyword or by identity, so a SOL or stablecoin base pool
+// cannot create narrative evidence through the solana or a stablecoin
+// coin id that appears in many categories. The stablecoin symbol list is
+// the same one breadth exclusion uses, so both panels agree on what a
+// stablecoin is.
+export const STABLE_SYMBOLS = new Set(["usdt","usdc","dai","usds","usde","fdusd","pyusd","usdg"]);
+const NEVER_MATCH_SYMBOLS = new Set(["sol", "wsol", ...STABLE_SYMBOLS]);
+const NEVER_MATCH_COIN_IDS = new Set(["solana", "wrapped-solana"]);
+export function isNeverMatchBase(pool, tokenById = {}) {
+  const base = baseTokenOf(pool, tokenById);
+  const symbol = String(base.symbol || poolText(pool, tokenById)[0]?.symbol || "").toLowerCase();
+  return NEVER_MATCH_SYMBOLS.has(symbol) || NEVER_MATCH_COIN_IDS.has(base.coingeckoCoinId);
+}
 export function baseTokenOf(pool, tokenById = {}) {
   const token = tokenById[pool?.relationships?.base_token?.data?.id]?.attributes || {};
   return {
@@ -178,8 +190,7 @@ export function identityMatchFor(category, pool, tokenById = {}, memberIds = nul
   if (!base.coingeckoCoinId) return null;
   const source = topIds.includes(base.coingeckoCoinId) ? "top3" : members.includes(base.coingeckoCoinId) ? "member" : null;
   if (!source) return null;
-  const symbol = String(base.symbol || poolText(pool, tokenById)[0]?.symbol || "").toLowerCase();
-  if (NEVER_MATCH_SYMBOLS.has(symbol)) return null;
+  if (isNeverMatchBase(pool, tokenById)) return null;
   return { type: source === "top3" ? "identity" : "identity-member", source, coingeckoCoinId: base.coingeckoCoinId, mint: base.mint };
 }
 function memberIdsFor(category, options) {
@@ -205,18 +216,17 @@ export function matchPoolsToCategory(category, pools, tokenById = {}, options = 
   const keywords = keywordsFor(category);
   const memberIds = memberIdsFor(category, options);
   return (pools || []).filter((pool) => {
+    if (isNeverMatchBase(pool, tokenById)) return false;
     if (identityMatchFor(category, pool, tokenById, memberIds)) return true;
     if (!keywords.length) return false;
-    return poolText(pool, tokenById).some((text) => {
-      if (NEVER_MATCH_SYMBOLS.has(text.symbol)) return false;
-      return keywords.some((word) => keywordMatches(text, word));
-    });
+    return poolText(pool, tokenById).some((text) =>
+      keywords.some((word) => keywordMatches(text, word)));
   });
 }
 
 export function matchReasonsFor(category, pool, tokenById = {}, options = {}) {
   const keywords = keywordsFor(category);
-  const texts = poolText(pool, tokenById).filter((text) => !NEVER_MATCH_SYMBOLS.has(text.symbol));
+  const texts = isNeverMatchBase(pool, tokenById) ? [] : poolText(pool, tokenById);
   const reasons = keywords.filter((word) => texts.some((text) => keywordMatches(text, word)));
   const identity = identityMatchFor(category, pool, tokenById, memberIdsFor(category, options));
   if (identity) reasons.unshift(`${identity.type}:coingecko_coin_id=${identity.coingeckoCoinId}`);
@@ -264,13 +274,26 @@ export function mergePoolPages(pages) {
 
 export function rankCategories(categories, limit = 12, pools = [], tokenById = {}, options = {}) {
   if (!Array.isArray(categories)) return [];
-  return categories
+  // Defence in depth against a malformed or overlapping payload: duplicate
+  // category ids keep the first record, duplicate pools (same address or
+  // id) keep the first occurrence, and negative reserve or volume values
+  // count as zero instead of subtracting from matched evidence.
+  const seenCategoryIds = new Set();
+  const uniqueCategories = categories.filter((category) => {
+    if (!category?.id) return true;
+    if (seenCategoryIds.has(category.id)) return false;
+    seenCategoryIds.add(category.id);
+    return true;
+  });
+  pools = mergePoolPages([Array.isArray(pools) ? pools : []]).pools;
+  const nonNeg = (value) => Number.isFinite(Number(value)) && Number(value) > 0 ? Number(value) : 0;
+  return uniqueCategories
     .filter(isRelevantCategory)
     .map((category) => {
       const breakdown = scoreBreakdown(category);
       const matchedPools = matchPoolsToCategory(category, pools, tokenById, options);
-      const matchedReserve = matchedPools.reduce((sum, p) => sum + (Number(p.attributes?.reserve_in_usd) || 0), 0);
-      const matchedVolume = matchedPools.reduce((sum, p) => sum + (Number(p.attributes?.volume_usd?.h24) || 0), 0);
+      const matchedReserve = matchedPools.reduce((sum, p) => sum + nonNeg(p.attributes?.reserve_in_usd), 0);
+      const matchedVolume = matchedPools.reduce((sum, p) => sum + nonNeg(p.attributes?.volume_usd?.h24), 0);
       return {
         ...category,
         turnover: breakdown?.turnover ?? null,
@@ -296,9 +319,9 @@ export function rankCategories(categories, limit = 12, pools = [], tokenById = {
       const usage = new Map();
       for (const item of arr) for (const pool of item.matchedPools) usage.set((pool.attributes?.address || pool.id || pool.attributes?.name || pool), (usage.get((pool.attributes?.address || pool.id || pool.attributes?.name || pool)) || 0) + 1);
       const shared = category.matchedPools.filter((pool) => (usage.get((pool.attributes?.address || pool.id || pool.attributes?.name || pool)) || 0) > 1).length;
-      const weightedReserve = category.matchedPools.reduce((sum, pool) => sum + (Number(pool.attributes?.reserve_in_usd) || 0) / (usage.get((pool.attributes?.address || pool.id || pool.attributes?.name || pool)) || 1), 0);
-      const weightedVolume = category.matchedPools.reduce((sum, pool) => sum + (Number(pool.attributes?.volume_usd?.h24) || 0) / (usage.get((pool.attributes?.address || pool.id || pool.attributes?.name || pool)) || 1), 0);
-      const poolReserves = category.matchedPools.map((pool) => (Number(pool.attributes?.reserve_in_usd) || 0) / (usage.get((pool.attributes?.address || pool.id || pool.attributes?.name || pool)) || 1));
+      const weightedReserve = category.matchedPools.reduce((sum, pool) => sum + nonNeg(pool.attributes?.reserve_in_usd) / (usage.get((pool.attributes?.address || pool.id || pool.attributes?.name || pool)) || 1), 0);
+      const weightedVolume = category.matchedPools.reduce((sum, pool) => sum + nonNeg(pool.attributes?.volume_usd?.h24) / (usage.get((pool.attributes?.address || pool.id || pool.attributes?.name || pool)) || 1), 0);
+      const poolReserves = category.matchedPools.map((pool) => nonNeg(pool.attributes?.reserve_in_usd) / (usage.get((pool.attributes?.address || pool.id || pool.attributes?.name || pool)) || 1));
       const evidenceStrength = evidenceStrengthFor(category, category.matchedPools, { matchedReserve: weightedReserve, poolReserves });
       // A dust pool is context only. Solana matched requires at least
       // MIN_MATCHED_RESERVE_USD of weighted matched reserve.
@@ -318,17 +341,21 @@ export function rankCategories(categories, limit = 12, pools = [], tokenById = {
 export function poolQuality(pool) {
   const a = pool?.attributes || {};
   const tx = a.transactions?.h24 || {};
-  const buys = Number(tx.buys), sells = Number(tx.sells);
-  const trades = Number.isFinite(buys) && Number.isFinite(sells) ? buys + sells : null;
-  const reserve = Number(a.reserve_in_usd), fdv = Number(a.fdv_usd);
+  // Counts are only meaningful when present and nonnegative. Empty strings,
+  // negatives, and other malformed values become null, never a zero or a
+  // buy share outside 0 to 1.
+  const count = (value) => Number.isFinite(num(value)) && num(value) >= 0 ? num(value) : null;
+  const buys = count(tx.buys), sells = count(tx.sells);
+  const trades = buys !== null && sells !== null ? buys + sells : null;
+  const reserve = num(a.reserve_in_usd), fdv = num(a.fdv_usd);
   return {
-    buys24h: Number.isFinite(buys) ? buys : null,
-    sells24h: Number.isFinite(sells) ? sells : null,
+    buys24h: buys,
+    sells24h: sells,
     trades24h: trades,
     buyShare24h: trades > 0 ? Math.round((buys / trades) * 1000) / 1000 : null,
-    uniqueTraders24h: Number.isFinite(Number(tx.unique_traders)) ? Number(tx.unique_traders) : null,
+    uniqueTraders24h: count(tx.unique_traders),
     fdvUsd: Number.isFinite(fdv) && fdv > 0 ? fdv : null,
-    fdvReserveRatio: Number.isFinite(fdv) && reserve > 0 ? Math.round((fdv / reserve) * 10) / 10 : null
+    fdvReserveRatio: Number.isFinite(fdv) && fdv > 0 && reserve > 0 ? Math.round((fdv / reserve) * 10) / 10 : null
   };
 }
 export function poolRisk(pool, now = Date.now()) {
@@ -353,7 +380,7 @@ export function poolRisk(pool, now = Date.now()) {
 export function summarizePools(pools) {
   const valid = (pools || []).filter((p) => Number(p.attributes?.reserve_in_usd) > 0);
   const reserve = valid.reduce((s, p) => s + Number(p.attributes.reserve_in_usd), 0);
-  const volume = valid.reduce((s, p) => s + (Number(p.attributes.volume_usd?.h24) || 0), 0);
+  const volume = valid.reduce((s, p) => s + (Number(p.attributes.volume_usd?.h24) > 0 ? Number(p.attributes.volume_usd.h24) : 0), 0);
   const flagged = valid.filter((p) => poolRisk(p).length).length;
   const reserves = valid.map((p) => Number(p.attributes.reserve_in_usd)).sort((a, b) => a - b);
   const mid = Math.floor(reserves.length / 2);
@@ -365,7 +392,6 @@ export function summarizePools(pools) {
     sellHeavy: qualities.filter((q) => q.trades24h >= 100 && q.buyShare24h !== null && q.buyShare24h < 0.4).length };
 }
 
-const STABLE_SYMBOLS = new Set(["usdt","usdc","dai","usds","usde","fdusd","pyusd","usdg"]);
 export function solanaBreadth(coins) {
   const valid = (coins || []).filter((c) => Number.isFinite(num(c.price_change_percentage_24h)) && !STABLE_SYMBOLS.has(String(c.symbol || "").toLowerCase()));
   if (!valid.length) return null;
@@ -377,7 +403,7 @@ export function solanaBreadth(coins) {
   const mid7 = Math.floor(changes7d.length / 2);
   const medianChange7d = changes7d.length ? (changes7d.length % 2 ? changes7d[mid7] : (changes7d[mid7-1]+changes7d[mid7])/2) : null;
   const positive7d = valid.filter((c) => num(c.price_change_percentage_7d_in_currency) > 0).length;
-  const volume = valid.reduce((s, c) => s + (Number(c.total_volume) || 0), 0);
+  const volume = valid.reduce((s, c) => s + (Number(c.total_volume) > 0 ? Number(c.total_volume) : 0), 0);
   const topMover = [...valid].sort((a, b) => num(b.price_change_percentage_24h) - num(a.price_change_percentage_24h))[0];
   return { count: valid.length, positive, positiveShare: positive / valid.length, medianChange24h: median, medianChange7d, positive7d, volume24h: volume, topMover, excludedStablecoins: (coins || []).filter((c)=>STABLE_SYMBOLS.has(String(c.symbol||"").toLowerCase())).length, excludedMissingData: (coins || []).filter((c)=>!STABLE_SYMBOLS.has(String(c.symbol||"").toLowerCase())&&!Number.isFinite(num(c.price_change_percentage_24h))).length, count7d: changes7d.length };
 }
@@ -410,7 +436,20 @@ export function validSnapshot(snapshot, now = Date.now()) {
   if (!snapshot || snapshot.version !== 1 || !Array.isArray(snapshot.items) || !snapshot.items.length) return false;
   const at = Date.parse(snapshot.fetchedAt);
   if (!Number.isFinite(at) || at > now || now - at > SNAPSHOT_MAX_AGE_MS) return false;
-  return snapshot.items.every((item) => item && typeof item.id === "string" && Number.isFinite(item.score) && Number.isFinite(item.rank));
+  // A stored snapshot is untrusted input on the next visit. Scores must be
+  // inside the 0 to 100 scale the app itself writes, ranks positive
+  // integers, and ids and ranks unique, otherwise one corrupted or edited
+  // record could fabricate a delta or inflate validation observations.
+  const ids = new Set(), ranks = new Set();
+  return snapshot.items.every((item) => {
+    if (!item || typeof item.id !== "string" || !item.id) return false;
+    if (!Number.isFinite(item.score) || item.score < 0 || item.score > 100) return false;
+    if (!Number.isInteger(item.rank) || item.rank < 1) return false;
+    if (item.evidenceStrength != null && (!Number.isFinite(item.evidenceStrength) || item.evidenceStrength < 0 || item.evidenceStrength > 100)) return false;
+    if (ids.has(item.id) || ranks.has(item.rank)) return false;
+    ids.add(item.id); ranks.add(item.rank);
+    return true;
+  });
 }
 // Returns null when there is no usable previous snapshot, otherwise a map
 // by category id plus window metadata. Categories absent from the
@@ -504,14 +543,26 @@ export function validateRanked(ranked) {
   add("weighted reserve never exceeds unweighted", items.every((i) => (i.matchedReserve || 0) <= (i.unweightedMatchedReserve ?? i.matchedReserve ?? 0) + 0.01), "shared pools are split, never double counted");
   add("tier agrees with reserve floor", items.every((i) => i.tier !== "Solana matched" || (i.matchedPools || []).length > 0), "Solana matched needs matched pools and the reserve floor");
   add("delta values finite or explicitly new", items.every((i) => !i.delta || i.delta.isNew || Number.isFinite(i.delta.scoreDelta)), "no fabricated zero delta");
+  add("no duplicate matched pool per category", items.every((i) => {
+    const keys = (i.matchedPools || []).map((p) => p.attributes?.address || p.id).filter(Boolean);
+    return new Set(keys).size === keys.length;
+  }), "one pool record counts once per category");
+  add("matched reserve and volume nonnegative", items.every((i) => (i.matchedReserve || 0) >= 0 && (i.matchedVolume || 0) >= 0 && (i.unweightedMatchedReserve || 0) >= 0), "malformed negative pool values count as zero, never subtract evidence");
   return { passed: checks.filter((c) => c.pass).length, total: checks.length, checks };
 }
 function spearman(rankA, rankB) {
-  const ids = [...rankA.keys()].filter((id) => rankB.has(id));
-  if (ids.length < 3) return null;
-  const d2 = ids.reduce((sum, id) => sum + (rankA.get(id) - rankB.get(id)) ** 2, 0);
-  const n = ids.length;
-  return Math.round((1 - (6 * d2) / (n * (n * n - 1))) * 1000) / 1000;
+  // Pearson correlation of the rank values themselves. Identical to the
+  // classic d squared formula when ranks are untied, and still defined
+  // when stored ranks tie, where the classic formula overstates it.
+  const pairs = [...rankA.keys()].filter((id) => rankB.has(id)).map((id) => [rankA.get(id), rankB.get(id)]);
+  if (pairs.length < 3) return null;
+  const meanA = pairs.reduce((s, p) => s + p[0], 0) / pairs.length;
+  const meanB = pairs.reduce((s, p) => s + p[1], 0) / pairs.length;
+  const cov = pairs.reduce((s, p) => s + (p[0] - meanA) * (p[1] - meanB), 0);
+  const varA = pairs.reduce((s, p) => s + (p[0] - meanA) ** 2, 0);
+  const varB = pairs.reduce((s, p) => s + (p[1] - meanB) ** 2, 0);
+  if (varA <= 0 || varB <= 0) return null;
+  return Math.round((cov / Math.sqrt(varA * varB)) * 1000) / 1000;
 }
 export function rankStability(categories, topN = 10) {
   const scored = (categories || []).filter(isRelevantCategory)
@@ -560,7 +611,15 @@ export function buildRecap(ranked, pools, fetchedAt, breadth = null, delta = nul
 }
 
 export function rankedToCsv(ranked) {
-  const esc = (v) => { const text = String(v ?? ""); const safe = /^[=+\-@]/.test(text) ? "'" + text : text; return `"${safe.replace(/"/g, '""')}"`; };
+  // Numbers stay numbers, so a negative change exports as -2.5, not as
+  // text. Strings that a spreadsheet could read as a formula, including
+  // after leading spaces or tabs, are neutralized with a leading quote.
+  const esc = (v) => {
+    if (typeof v === "number" && Number.isFinite(v)) return `"${v}"`;
+    const text = String(v ?? "");
+    const safe = /^[ \t\r\n]*[=+\-@|%]/.test(text) ? "'" + text.trimStart() : text;
+    return `"${safe.replace(/"/g, '""')}"`;
+  };
   const rows = [["name","tier","signal","score","completeness","evidence_strength","momentum","activity","scale","anomaly_penalty","market_cap_change_24h_pct","turnover","market_cap_usd","volume_24h_usd","matched_pools","identity_matched_pools","member_identity_matched_pools","shared_matched_pools","matched_pool_names","matched_match_types","matched_mints","matched_reserve_weighted_usd","matched_volume_weighted_usd","prev_score","score_delta","prev_rank","rank_delta","snapshot_at","fetched_at","attribution"]];
   for (const item of ranked) rows.push([item.name,item.tier,item.signal,item.score,item.completeness,item.evidenceStrength,item.breakdown?.momentum,item.breakdown?.activity,item.breakdown?.scale,item.breakdown?.anomalyPenalty,item.market_cap_change_24h,item.turnover,item.market_cap,item.volume_24h,item.matchedPools?.length || 0,item.identityMatchedPools || 0,item.memberIdentityMatchedPools || 0,item.sharedMatchedPools || 0,(item.matchedPools||[]).map(p=>p.attributes?.name).join("; "),(item.matchedDetails||[]).map(d=>d.matchType).join("; "),(item.matchedDetails||[]).map(d=>d.mint||"").join("; "),item.matchedReserve || 0,item.matchedVolume || 0,item.delta?.prevScore ?? "",item.delta?.scoreDelta ?? "",item.delta?.prevRank ?? "",item.delta?.rankDelta ?? "",item.snapshotAt || "",item.fetchedAt || "","Data powered by CoinGecko. On-chain data powered by GeckoTerminal."]);
   return rows.map((row) => row.map(esc).join(",")).join("\n");
@@ -570,9 +629,11 @@ export function rankedToCsv(ranked) {
 // only: it measures rank persistence and whether evidence strength at time t
 // was associated with the score change to the next snapshot in this sample.
 // It is not a backtest of returns, not causal proof, and not a forecast.
-// With fewer than 3 snapshots, a span under 1 hour, or fewer than 8 lagged
-// category observations, the verdict stays insufficient history and the
-// lagged correlation is null instead of a noisy number.
+// With fewer than 3 snapshots, a span under 1 hour, fewer than 8 lagged
+// category observations, or fewer than 8 distinct categories behind those
+// observations, the verdict stays insufficient history and the lagged
+// correlation is null instead of a noisy number. Repeated observations of
+// the same few categories across pairs do not count as breadth.
 function pearson(pairs) {
   if (pairs.length < 8) return null;
   const meanX = pairs.reduce((s, p) => s + p[0], 0) / pairs.length;
@@ -583,12 +644,24 @@ function pearson(pairs) {
   if (varX <= 0 || varY <= 0) return null;
   return Math.round((cov / Math.sqrt(varX * varY)) * 1000) / 1000;
 }
-export function historicalRotationValidation(snapshots, topN = 10) {
+// now is optional so the labelled illustrative fixture stays reproducible
+// whenever it is rerun. The live app passes Date.now(), which drops future
+// dated and older than 7 day snapshots before any association is reported.
+export function historicalRotationValidation(snapshots, topN = 10, now = null) {
   const byTime = new Map();
   for (const snap of Array.isArray(snapshots) ? snapshots : []) {
     const at = Date.parse(snap?.fetchedAt);
     if (!Number.isFinite(at) || !Array.isArray(snap.items) || !snap.items.length) continue;
-    const items = snap.items.filter((i) => i && typeof i.id === "string" && Number.isFinite(i.score) && Number.isFinite(i.rank));
+    if (Number.isFinite(now) && (at > now || now - at > SNAPSHOT_MAX_AGE_MS)) continue;
+    const seenIds = new Set();
+    const items = [];
+    for (const i of snap.items) {
+      if (!i || typeof i.id !== "string" || !i.id || seenIds.has(i.id)) continue;
+      if (!Number.isFinite(i.score) || i.score < 0 || i.score > 100) continue;
+      if (!Number.isInteger(i.rank) || i.rank < 1) continue;
+      seenIds.add(i.id);
+      items.push({ ...i, evidenceStrength: Number.isFinite(i.evidenceStrength) && i.evidenceStrength >= 0 && i.evidenceStrength <= 100 ? i.evidenceStrength : null });
+    }
     if (items.length) byTime.set(at, { fetchedAt: new Date(at).toISOString(), at, items });
   }
   const series = [...byTime.values()].sort((a, b) => a.at - b.at);
@@ -599,11 +672,12 @@ export function historicalRotationValidation(snapshots, topN = 10) {
     "Trending pool matching is biased to pools that are already active, and keyword matches can misclassify."
   ];
   if (series.length < 2) {
-    return { snapshots: series.length, spanHours: 0, pairs: [], meanSpearman: null, meanTopOverlap: null, topN, lagged: { observations: 0, evidenceVsNextScoreDelta: null, scoreVsNextScoreDelta: null }, verdict: "insufficient history", limits };
+    return { snapshots: series.length, spanHours: 0, pairs: [], meanSpearman: null, meanTopOverlap: null, topN, lagged: { observations: 0, distinctCategories: 0, evidenceVsNextScoreDelta: null, scoreVsNextScoreDelta: null }, verdict: "insufficient history", limits };
   }
   const pairs = [];
   const evidenceLagged = [];
   const scoreLagged = [];
+  const laggedCategoryIds = new Set();
   for (let i = 1; i < series.length; i++) {
     const prev = series[i - 1];
     const next = series[i];
@@ -618,7 +692,7 @@ export function historicalRotationValidation(snapshots, topN = 10) {
     for (const id of common) {
       const before = prevById.get(id);
       const delta = nextById.get(id).score - before.score;
-      if (Number.isFinite(before.evidenceStrength)) evidenceLagged.push([before.evidenceStrength, delta]);
+      if (Number.isFinite(before.evidenceStrength)) { evidenceLagged.push([before.evidenceStrength, delta]); laggedCategoryIds.add(id); }
       scoreLagged.push([before.score, delta]);
     }
     pairs.push({
@@ -635,7 +709,7 @@ export function historicalRotationValidation(snapshots, topN = 10) {
   }
   const spanHours = Math.round(((series.at(-1).at - series[0].at) / 3600000) * 100) / 100;
   const spearmans = pairs.map((p) => p.spearman).filter(Number.isFinite);
-  const sufficient = series.length >= 3 && spanHours >= 1 && evidenceLagged.length >= 8;
+  const sufficient = series.length >= 3 && spanHours >= 1 && evidenceLagged.length >= 8 && laggedCategoryIds.size >= 8;
   return {
     snapshots: series.length,
     spanHours,
@@ -645,6 +719,7 @@ export function historicalRotationValidation(snapshots, topN = 10) {
     topN,
     lagged: {
       observations: evidenceLagged.length,
+      distinctCategories: laggedCategoryIds.size,
       evidenceVsNextScoreDelta: sufficient ? pearson(evidenceLagged) : null,
       scoreVsNextScoreDelta: sufficient ? pearson(scoreLagged) : null
     },
@@ -655,10 +730,10 @@ export function historicalRotationValidation(snapshots, topN = 10) {
 export function historicalValidationLine(validation) {
   if (!validation) return "Historical validation: unavailable.";
   if (validation.verdict === "insufficient history") {
-    return `Historical validation: insufficient history (${validation.snapshots} snapshot(s), span ${validation.spanHours}h). At least 3 snapshots spanning 1 hour are required before any lagged association is reported. No predictive claim is made.`;
+    return `Historical validation: insufficient history (${validation.snapshots} snapshot(s), span ${validation.spanHours}h). At least 3 snapshots spanning 1 hour with 8 lagged observations across 8 distinct categories are required before any lagged association is reported. No predictive claim is made.`;
   }
   const lag = validation.lagged.evidenceVsNextScoreDelta;
-  return `Historical validation, limited descriptive only: ${validation.snapshots} snapshots over ${validation.spanHours}h, mean rank Spearman ${validation.meanSpearman ?? "n/a"}, mean top ${validation.topN} overlap ${validation.meanTopOverlap}/${validation.topN}, evidence strength versus next score change correlation ${lag ?? "n/a"} over ${validation.lagged.observations} category observations. Association in this short browser local sample is not causal proof and not a forecast.`;
+  return `Historical validation, limited descriptive only: ${validation.snapshots} snapshots over ${validation.spanHours}h, mean rank Spearman ${validation.meanSpearman ?? "n/a"}, mean top ${validation.topN} overlap ${validation.meanTopOverlap}/${validation.topN}, evidence strength versus next score change correlation ${lag ?? "n/a"} over ${validation.lagged.observations} category observations across ${validation.lagged.distinctCategories ?? "n/a"} distinct categories. Association in this short browser local sample is not causal proof and not a forecast.`;
 }
 
 // Daily return guard calibration. Input is an ordered list of daily close

@@ -15,7 +15,7 @@ async function loadSource(key,url,headers,fetchedAt,validate=()=>true){
   try{const data=await getJson(url,headers); if(!validate(data)) throw new Error("malformed payload from "+new URL(url).hostname); try{localStorage.setItem(key,JSON.stringify({fetchedAt,data}));}catch{}
     return {data,stale:false,error:null};}
   catch(error){
-    try{const cached=JSON.parse(localStorage.getItem(key)||"null"); if(cached?.data && Date.now()-Date.parse(cached.fetchedAt)<6*3600*1000) return {data:cached.data,stale:true,cachedAt:cached.fetchedAt,error:error.message};}catch{}
+    try{const cached=JSON.parse(localStorage.getItem(key)||"null"); if(cached?.data && validate(cached.data) && Date.now()-Date.parse(cached.fetchedAt)<6*3600*1000) return {data:cached.data,stale:true,cachedAt:cached.fetchedAt,error:error.message};}catch{}
     return {data:null,stale:false,error:error.message};
   }
 }
@@ -32,7 +32,9 @@ function renderCategories(){
     <div class="bar" role="meter" aria-label="Score for ${esc(item.name)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${item.score}" aria-valuetext="${item.score} of 100"><i style="width:${item.score}%"></i></div><div class="score">${item.score}</div></div>`).join("")
     :state.ranked.length?"<p class='muted' role='status'>No narrative matches this filter. Clear the filter to see the tracked set.</p>":"<p class='muted' role='status'>Category source unavailable. No substitute ranking is shown. Use Refresh live data to retry.</p>";
 }
+let loadSeq=0;
 async function load(){
+  const seq=++loadSeq; drillSeq++;
   $("refresh").disabled=true; $("status").textContent="Loading live sources independently";
   const fetchedAt=new Date().toISOString(); state.fetchedAt=fetchedAt;
   const catReq=coinGeckoRequest("/coins/categories",userKey);
@@ -47,11 +49,12 @@ async function load(){
     loadSource("narrative-pools-p2-"+apiMode(),poolReq2.url,poolReq2.headers,fetchedAt,(d)=>Array.isArray(d?.data)),
     loadSource("narrative-pools-p3-"+apiMode(),poolReq3.url,poolReq3.headers,fetchedAt,(d)=>Array.isArray(d?.data))
   ]);
+  if(seq!==loadSeq) return;
   state.sources={categories:catRes,solanaCoins:coinRes,pools:poolRes,poolsPage2:poolRes2,poolsPage3:poolRes3};
   const merged=mergePoolPages([poolRes.data?.data||[],poolRes2.data?.data||[],poolRes3.data?.data||[]]);
   const pools=merged.pools;
   state.poolSample={inputCount:merged.inputCount,duplicatesRemoved:merged.duplicatesRemoved,sampled:pools.length,pagesLoaded:[poolRes,poolRes2,poolRes3].filter(r=>r.data).length};
-  const included=[...(poolRes.data?.included||[]),...(poolRes2.data?.included||[]),...(poolRes3.data?.included||[])];
+  const included=[poolRes,poolRes2,poolRes3].flatMap(r=>Array.isArray(r.data?.included)?r.data.included:[]);
   const tokenById=Object.fromEntries(included.filter(i=>i.type==="token").map(i=>[i.id,i]));
   const dexById=Object.fromEntries(included.filter(i=>i.type==="dex").map(i=>[i.id,i.attributes?.name||i.id]));
   state.pools=pools; state.categories=catRes.data||[]; state.tokenById=tokenById;
@@ -70,7 +73,7 @@ async function load(){
   const historyKey="narrative-history-v1-"+apiMode();
   let storedHistory=[]; try{storedHistory=JSON.parse(localStorage.getItem(historyKey)||"[]");}catch{}
   state.history=rotationHistory(state.ranked,storedHistory,fetchedAt);
-  state.historicalValidation=historicalRotationValidation([...storedHistory,makeSnapshot(state.ranked,fetchedAt)].filter(Boolean));
+  state.historicalValidation=historicalRotationValidation([...storedHistory,makeSnapshot(state.ranked,fetchedAt)].filter(Boolean),10,Date.parse(fetchedAt));
   if(catRes.data&&!catRes.stale){const snap=makeSnapshot(state.ranked,fetchedAt); if(snap){try{localStorage.setItem(historyKey,JSON.stringify(appendSnapshotHistory(storedHistory,snap,Date.parse(fetchedAt))));}catch{}}}
   state.breadth=solanaBreadth(coinRes.data||[]);
   const summary=summarizePools(pools);
@@ -126,7 +129,7 @@ async function load(){
   const stale=[catRes,coinRes,poolRes,poolRes2,poolRes3].filter(r=>r.stale).length;
   $("status").textContent=failed>=1?`Partial live load, ${Math.floor(failed)} source unavailable${failed%1?", pool sample reduced, "+poolPagesLoaded+" of 3 pages":""}`:(failed>0?`Loaded with reduced pool sample, ${poolPagesLoaded} of 3 trending pages`:(stale?`Loaded with ${stale} labelled cache source`:"All live sources loaded"));
   $("fetched").textContent=stale?`${fetchedAt} (includes labelled cache, see evidence age)`:fetchedAt;
-  $("refresh").disabled=false;
+  if(seq===loadSeq) $("refresh").disabled=false;
 }
 $("applyKey").addEventListener("click",()=>{userKey=$("apiKey").value.trim();$("apiKey").value="";$("keyStatus").textContent=userKey?"Pro mode on, key held in tab memory only":"Public mode, no key";load();});
 $("clearKey").addEventListener("click",()=>{userKey="";$("apiKey").value="";$("keyStatus").textContent="Public mode, no key";load();});

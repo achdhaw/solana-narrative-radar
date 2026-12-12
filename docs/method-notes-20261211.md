@@ -3,8 +3,8 @@
 Baseline before this round: 37 unit tests passing locally, identity matching
 limited to category top 3 coin ids, two trending pool pages merged (up to 40
 pools), single previous snapshot rotation delta, 7 method self checks.
-Published repo and live app still show the earlier build; this round is local
-only until the parent publishes once.
+This round was published on 2026-12-11 evening as commit b04b12b, 12 files,
+CI and GitHub Pages verified, live app loaded.
 
 ## Analyses run before changing code (40)
 
@@ -80,9 +80,9 @@ Product and submission:
     2026-12-11, data fetched 2026-12-11T08:54:49.053Z, and published with
     the repo (commit f282119, GitHub Pages live verified 2026-12-11).
 38. Final UI demo video is built locally at docs/assets/demo-video-final.mp4,
-    112.2 seconds, from the regenerated screenshots. Uploading it and updating
-    the Superteam demo field remain open. The current video link stays on
-    Superteam until a replacement is verified.
+    112.2 seconds, from the regenerated screenshots. It is uploaded at
+    https://youtu.be/gjftv-LRPcM and the Superteam demo field was updated
+    and verified on 2026-12-11.
 39. No profit, forecast, or causal claims added anywhere.
 40. Deadline 16 December 2026 06:59 WIB. Any further change ships as one
     tested batch: local tests, publish, Pages and live verification, then
@@ -99,8 +99,8 @@ Product and submission:
 - Rotation history: up to 12 browser snapshots, entrants, exits, top 10
   persistence, recap and export fields.
 - Method self checks expanded from 7 to 11.
-- Historical rotation validation (local batch, 2026-12-11 evening, not yet
-  published): rank persistence, top 10 overlap, and lagged evidence strength
+- Historical rotation validation (batch of 2026-12-11 evening, published
+  as commit b04b12b): rank persistence, top 10 overlap, and lagged evidence strength
   versus next score change over browser snapshots, reported only after
   3 snapshots span 1 hour with at least 8 category observations, otherwise
   insufficient history. Descriptive only, no significance test, no causal
